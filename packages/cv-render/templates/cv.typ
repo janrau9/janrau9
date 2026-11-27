@@ -73,6 +73,7 @@
   micro(p.stack)
   v(4pt)
 }
+#text(fill: text2)[All my work, with case studies: #link("https://janrau.dev/#work")[janrau.dev/\#work]]
 
 #section[Education]
 #for e in d.education {
