@@ -49,10 +49,8 @@ import "../styles/tokens.css";
       </header>
       <p class="status" id="status" role="status"></p>
 
-      <p class="tools"><button class="link" type="button" id="sortBtn" hidden>Sort into recipes</button></p>
+      <p class="tools"><button class="link" type="button" id="checkout" hidden>Checkout</button><button class="link" type="button" id="sortBtn" hidden>Sort into recipes</button></p>
       <div id="todo"></div>
-      <h2 id="gotH" hidden><span id="gotT">In the cart</span><button class="link" id="checkout" type="button">Checkout</button></h2>
-      <ul id="done"></ul>
       <h2 id="tripH" hidden>Trips</h2>
       <ul id="trips"></ul>
       <p class="foot"><span id="meName"></span> · <button class="link quiet" id="logout" type="button">Log out</button></p>
@@ -567,7 +565,12 @@ import "../styles/tokens.css";
   .tools {
     margin: 0;
     display: flex;
-    justify-content: flex-end;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 12px;
+  }
+  .tools #sortBtn {
+    margin-left: auto;
   }
   .sortbar {
     max-width: 640px;
@@ -602,11 +605,6 @@ import "../styles/tokens.css";
   .sorting #todo li.picked .dot svg {
     opacity: 1;
     stroke: #fff;
-  }
-  li.also {
-    font-size: 14px;
-    color: var(--text-2);
-    padding: 10px 0 10px 42px;
   }
   .grip {
     flex: none;

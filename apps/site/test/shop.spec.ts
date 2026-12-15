@@ -201,7 +201,7 @@ test.describe("the page", () => {
     await page.route("**/shop/api/**", noSignal);
     await chicken.locator(".row").click();
     await expect(page.locator("#status")).toContainText("No signal. 1 change waiting");
-    await expect(page.locator("#done")).toContainText("Chicken thighs");
+    await expect(chicken).toHaveClass(/done/); // crossed out in place
     await page.reload(); // the waiting change survives closing the page
     await expect(page.locator("#status")).toContainText("No signal. 1 change waiting");
     await page.unroute("**/shop/api/**", noSignal);
@@ -215,7 +215,8 @@ test.describe("the page", () => {
     await page.keyboard.type("458.50");
     await page.click("#cBtn");
     await expect(page.locator("#trips")).toContainText("₱458.50");
-    await expect(page.locator("#done li")).toHaveCount(0);
+    await expect(page.locator("#todo li.done")).toHaveCount(0);
+    await expect(page.locator("#checkout")).toBeHidden();
     await expect(page.locator("#sub")).toContainText("Spent ₱458.50 over 1 trip");
 
     // Nothing widens a phone screen.
@@ -304,11 +305,11 @@ test.describe("the page", () => {
     await expect(page.locator("#preview")).toHaveText("Adds to Soy sauce for Sinigang: 4 bottles in all");
     await page.press("#aName", "Enter");
     await expect(page.locator("#toastT")).toHaveText("Soy sauce: now 4 bottles, for Adobo, Sinigang");
-    await expect(page.locator("#todo li[data-id]", { hasText: "Soy sauce" })).toHaveCount(1);
-    await expect(common.locator("li", { hasText: "Soy sauce" })).toContainText("4 bottles · Adobo, Sinigang");
-    await expect(adobo.locator("li.also")).toHaveText("Also uses Soy sauce, in Common");
+    // Common comes first, and each recipe shows the shared item too.
+    await expect(page.locator("#todo .grp").first()).toHaveAttribute("data-recipe", "");
     const sinigang = page.locator('.grp[data-recipe="Sinigang"]');
-    await expect(sinigang.locator("li.also")).toHaveText("Also uses Soy sauce, in Common");
+    for (const g of [common, adobo, sinigang])
+      await expect(g.locator("li[data-id]", { hasText: "Soy sauce" })).toContainText("4 bottles · Adobo, Sinigang");
 
     // Units that cannot be added up stay two rows, each pointing at the other.
     await page.fill("#aName", "1 pack soy sauce");
@@ -330,6 +331,18 @@ test.describe("the page", () => {
     await expect(page.locator("#add")).toBeVisible();
     const after = await (await page.request.get("/shop/api/state")).json();
     expect(after.items.find((i: { name: string }) => i.name === "Eggs")?.recipes).toEqual(["Sinigang"]);
+
+    // One tick in Common crosses the shared item out in every recipe; it stays where it is.
+    const shared = page.locator("#todo li[data-id]", { hasText: "4 bottles" });
+    await common.locator("li", { hasText: "4 bottles" }).locator(".row").click();
+    await expect(shared).toHaveCount(3);
+    for (const li of await shared.all()) await expect(li).toHaveClass(/done/);
+    await expect(page.locator("#checkout")).toHaveText("Checkout (1 ticked)");
+    await expect(adobo.locator("h3 i")).toHaveText("1 left");
+    // Unticking from inside a recipe works the same way.
+    await adobo.locator("li", { hasText: "4 bottles" }).locator(".row").click();
+    for (const li of await shared.all()) await expect(li).not.toHaveClass(/done/);
+    await expect(page.locator("#checkout")).toBeHidden();
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     expect(errors).toEqual([]);

@@ -358,7 +358,7 @@ $("logout").onclick = async () => {
 
 function row(id: string, it: Item, grip = false, note = "") {
   const bits = [amount(it)];
-  if (recs(it).length && (it.bought || recs(it).length > 1)) bits.push(recs(it).join(", "));
+  if (recs(it).length > 1) bits.push(recs(it).join(", "));
   if (note) bits.push(note);
   if (it.bought && it.boughtBy) bits.push(`by ${who(it.boughtBy)}`);
   else if (!it.bought && it.addedBy && it.addedBy !== me?.id) bits.push(`from ${who(it.addedBy)}`);
@@ -420,44 +420,42 @@ function setRecipe(r: string | null) {
   preview();
 }
 
-function group(todo: [string, Item][]) {
-  if (!todo.some(([, i]) => recs(i).length)) return `<ul>${todo.map(([id, i]) => row(id, i)).join("")}</ul>`;
-  const names = recipeNames();
-  const groups = new Map<string, [string, Item][]>(names.map((r) => [key(r), []]));
-  const common: [string, Item][] = [];
-  for (const e of todo) {
-    const h = home(e[1]);
-    (h ? groups.get(key(h)) : common)?.push(e);
-  }
+/**
+ * The list, ticked items crossed out in place. With recipes: Common first, holding shared
+ * ingredients and items of no recipe; then each recipe with its own items and, again, the
+ * shared ones it uses. A shared item is one item shown in several places, so one tick crosses
+ * it out everywhere.
+ */
+function group(all: [string, Item][]) {
+  if (!all.some(([, i]) => recs(i).length)) return `<ul>${all.map(([id, i]) => row(id, i)).join("")}</ul>`;
+  const uses = (i: Item, r: string) => recs(i).some((x) => key(x) === key(r));
   // The same name in two groups (units that cannot be added up): each row says where the other is.
   const where = new Map<string, Set<string>>();
-  for (const [, i] of todo) {
-    const k = key(i.name);
-    where.set(k, (where.get(k) ?? new Set()).add(home(i) ?? "Common"));
-  }
+  for (const [, i] of all)
+    if (!i.bought) where.set(key(i.name), (where.get(key(i.name)) ?? new Set()).add(home(i) ?? "Common"));
   const also = (i: Item, g: string) => {
-    const other = [...(where.get(key(i.name)) ?? [])].filter((x) => x !== g);
+    const other = i.bought ? [] : [...(where.get(key(i.name)) ?? [])].filter((x) => x !== g);
     return other.length ? `also in ${other.join(", ")}` : "";
   };
   const part = (name: string | null, list: [string, Item][]) => {
     const label = name ?? "Common";
-    const shared = name
-      ? todo.filter(([, i]) => recs(i).length > 1 && recs(i).some((r) => key(r) === key(name))).map(([, i]) => i.name)
-      : [];
-    const rows = list.map(([id, i]) => row(id, i, true, also(i, label))).join("");
-    return `<section class="grp" data-recipe="${esc(name ?? "")}"><h3><span>${esc(label)} <i>${list.length}</i></span><button class="link" type="button" data-act="rcp" data-recipe="${esc(name ?? "")}" aria-label="Add items to ${esc(label)}">Add here</button></h3><ul>${
-      rows || (shared.length ? "" : `<li class="empty">Drag items here</li>`)
-    }${shared.length ? `<li class="also">Also uses ${esc(shared.join(", "))}, in Common</li>` : ""}</ul></section>`;
+    const left = list.filter(([, i]) => !i.bought).length;
+    const count = !list.length ? "" : left ? `${left} left` : "all ticked";
+    // Only an item's own place has the drag handle; a shared item is dragged from Common.
+    const rows = list.map(([id, i]) => row(id, i, !name || home(i) !== null, also(i, label))).join("");
+    return `<section class="grp" data-recipe="${esc(name ?? "")}"><h3><span>${esc(label)} <i>${count}</i></span><button class="link" type="button" data-act="rcp" data-recipe="${esc(name ?? "")}" aria-label="Add items to ${esc(label)}">Add here</button></h3><ul>${
+      rows || `<li class="empty">Drag items here</li>`
+    }</ul></section>`;
   };
   return [
-    ...names
-      .filter(
-        (r) =>
-          groups.get(key(r))?.length ||
-          todo.some(([, i]) => recs(i).length > 1 && recs(i).some((x) => key(x) === key(r))),
-      )
-      .map((r) => part(r, groups.get(key(r)) ?? [])),
-    part(null, common),
+    part(
+      null,
+      all.filter(([, i]) => home(i) === null),
+    ),
+    ...recipeNames().flatMap((r) => {
+      const list = all.filter(([, i]) => uses(i, r));
+      return list.length ? [part(r, list)] : [];
+    }),
   ].join("");
 }
 
@@ -466,28 +464,27 @@ function render() {
     stale = true;
     return;
   }
-  const all = [...items.entries()];
-  const todo = all.filter(([, i]) => !i.bought).sort((a, b) => a[1].createdAt - b[1].createdAt);
-  const done = all.filter(([, i]) => i.bought).sort((a, b) => (b[1].boughtAt ?? 0) - (a[1].boughtAt ?? 0));
+  const all = [...items.entries()].sort((a, b) => a[1].createdAt - b[1].createdAt);
+  const left = all.filter(([, i]) => !i.bought).length;
+  const ticked = all.length - left;
   const tl = [...trips.entries()].sort((a, b) => b[1].at - a[1].at);
   const spent = tl.reduce((s, [, t]) => s + (t.amount ?? 0), 0);
   const active = document.activeElement as HTMLElement | null;
   const focusId = active?.closest<HTMLElement>("li[data-id]")?.dataset.id;
   const focusAct = active?.dataset.act;
-  $("todo").innerHTML = todo.length
-    ? group(todo)
+  $("todo").innerHTML = all.length
+    ? group(all)
     : `<p class="empty">${ready ? "All done. Add something below." : "Loading…"}</p>`;
-  $("done").innerHTML = done.map(([id, i]) => row(id, i)).join("");
   $("trips").innerHTML = tl.map(([id, t]) => tripRow(id, t)).join("");
-  $("left").textContent = plural(todo.length, "item");
-  $("sortBtn").hidden = !todo.length && !sorting;
+  $("left").textContent = plural(left, "item");
+  $("sortBtn").hidden = !left && !sorting;
+  $("checkout").hidden = !ticked || sorting;
+  $("checkout").textContent = `Checkout (${ticked} ticked)`;
   $("sub").textContent = !ready
     ? "Loading…"
     : tl.length
       ? `Spent ${peso.format(spent)} over ${plural(tl.length, "trip")}`
       : "Nothing spent yet";
-  $("gotH").hidden = !done.length;
-  $("gotT").textContent = `In the cart (${done.length})`;
   $("tripH").hidden = !tl.length;
   if (focusId && focusAct)
     document.querySelector<HTMLElement>(`li[data-id="${CSS.escape(focusId)}"] [data-act="${focusAct}"]`)?.focus();
