@@ -49,6 +49,7 @@ import "../styles/tokens.css";
       </header>
       <p class="status" id="status" role="status"></p>
 
+      <p class="tools"><button class="link" type="button" id="sortBtn" hidden>Sort into recipes</button></p>
       <div id="todo"></div>
       <h2 id="gotH" hidden><span id="gotT">In the cart</span><button class="link" id="checkout" type="button">Checkout</button></h2>
       <ul id="done"></ul>
@@ -66,6 +67,11 @@ import "../styles/tokens.css";
         <input id="aName" maxlength="80" placeholder="Add an item" aria-label="Item, with an amount if you like" enterkeyhint="done" autocapitalize="sentences" />
         <button class="btn" type="submit">Add</button>
       </form>
+      <div class="sortbar" id="sortBar" hidden>
+        <p id="sortN" aria-live="polite">Tap the items for one recipe</p>
+        <button class="ghost" type="button" id="sortDone">Done</button>
+        <button class="btn" type="button" id="sortGo" disabled>Add to recipe</button>
+      </div>
     </div>
 
     <dialog id="qDlg" aria-labelledby="qT">
@@ -82,7 +88,7 @@ import "../styles/tokens.css";
         <label class="wide" id="eT">Item<input id="eName" required maxlength="80" /></label>
         <label>Quantity<input id="eQty" type="number" inputmode="decimal" min="0" step="any" /></label>
         <label>Unit<select id="eUnit"></select></label>
-        <label class="wide">Recipe, empty for Common<input id="eRecipe" maxlength="40" list="recipes" /></label>
+        <label class="wide">Recipes, with commas between. Empty for Common<input id="eRecipe" maxlength="200" list="recipes" /></label>
         <datalist id="recipes"></datalist>
         <div class="acts"><button class="ghost del" type="button" id="eDel">Delete</button><button class="ghost" type="button" data-close>Cancel</button><button class="btn" type="submit">Save</button></div>
       </form>
@@ -487,6 +493,7 @@ import "../styles/tokens.css";
     border-radius: 12px;
   }
   .toast button {
+    flex: none;
     background: none;
     border: 0;
     color: inherit;
@@ -556,6 +563,50 @@ import "../styles/tokens.css";
     background: var(--surface);
     outline: 2px dashed var(--seal);
     outline-offset: 2px;
+  }
+  .tools {
+    margin: 0;
+    display: flex;
+    justify-content: flex-end;
+  }
+  .sortbar {
+    max-width: 640px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px;
+    padding-top: 4px;
+  }
+  .sortbar p {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: 0 4px;
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  .sortbar .ghost {
+    padding: 0 20px;
+  }
+  .sorting .grip,
+  .sorting .pen,
+  .sorting .grp .link {
+    display: none;
+  }
+  .sorting #todo .dot {
+    border-radius: 8px;
+  }
+  .sorting #todo li.picked .dot {
+    background: var(--seal);
+    border-color: var(--seal);
+  }
+  .sorting #todo li.picked .dot svg {
+    opacity: 1;
+    stroke: #fff;
+  }
+  li.also {
+    font-size: 14px;
+    color: var(--text-2);
+    padding: 10px 0 10px 42px;
   }
   .grip {
     flex: none;

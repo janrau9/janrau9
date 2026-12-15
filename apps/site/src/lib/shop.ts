@@ -175,7 +175,7 @@ export function cleanItem(d: Record<string, unknown>) {
   const name = typeof d.name === "string" ? d.name.trim().slice(0, 80) : "";
   if (!name || !isNum(d.qty, 0, MAX_QTY) || d.qty === 0 || !isUnit(d.unit) || typeof d.bought !== "boolean")
     return null;
-  const recipe = cleanRecipe(d.recipe);
+  const recipes = cleanRecipes(d);
   return {
     name,
     qty: d.qty,
@@ -185,13 +185,28 @@ export function cleanItem(d: Record<string, unknown>) {
     addedBy: optStr(d.addedBy, 40),
     boughtAt: d.bought ? optNum(d.boughtAt, 0, MAX_TS) : null,
     boughtBy: d.bought ? optStr(d.boughtBy, 40) : null,
-    ...(recipe ? { recipe } : {}),
+    ...(recipes.length ? { recipes } : {}),
   };
 }
 
 /** A recipe is a group label on items: trimmed, spaces collapsed, at most 40 characters. No label is no recipe. */
 export const cleanRecipe = (v: unknown) =>
   typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 40) || null : null;
+
+/**
+ * The recipes an item belongs to: one means it is listed under that recipe, two or more mean
+ * a shared ingredient, listed under Common. At most 10, no repeats in other letters. A list in
+ * `recipes` wins; the single `recipe` of the first release is read only when there is none.
+ */
+export function cleanRecipes(d: Record<string, unknown>): string[] {
+  const raw = Array.isArray(d.recipes) ? d.recipes : [d.recipe];
+  const out: string[] = [];
+  for (const v of raw) {
+    const r = cleanRecipe(v);
+    if (r && !out.some((o) => o.toLowerCase() === r.toLowerCase())) out.push(r);
+  }
+  return out.slice(0, 10);
+}
 
 /** The fields a checkout trip may hold, or null when it cannot be one. */
 export function cleanTrip(d: Record<string, unknown>) {

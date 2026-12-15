@@ -108,19 +108,27 @@ test.describe("the list's API", () => {
     ).toBe(true);
   });
 
-  test("a recipe is kept tidy, and an empty one means Common", async ({ request }) => {
+  test("recipes are kept tidy; none means Common", async ({ request }) => {
     await loggedIn(request);
     const post = (kind: string, data: unknown) =>
       request.post("/shop/api/ops", { data: { kind, path: "items/r1", data } });
     const item = { name: "Soy sauce", qty: 1, unit: "bottle", bought: false, createdAt: 1 };
-    expect((await post("set", { ...item, recipe: "  Chicken   adobo " })).ok()).toBe(true);
     const find = async () =>
       (await (await request.get("/shop/api/state")).json()).items.find((i: { id: string }) => i.id === "r1");
-    expect((await find()).recipe).toBe("Chicken adobo");
-    expect((await post("update", { recipe: null })).ok()).toBe(true);
-    expect(await find()).not.toHaveProperty("recipe");
-    expect((await post("update", { recipe: "x".repeat(60) })).ok()).toBe(true);
-    expect((await find()).recipe).toHaveLength(40);
+    expect((await post("set", { ...item, recipes: ["  Chicken   adobo ", "chicken ADOBO", "Sinigang", 7] })).ok()).toBe(
+      true,
+    );
+    expect((await find()).recipes).toEqual(["Chicken adobo", "Sinigang"]);
+    expect((await post("update", { recipes: [] })).ok()).toBe(true);
+    expect(await find()).not.toHaveProperty("recipes");
+    expect((await post("update", { recipes: ["x".repeat(60)] })).ok()).toBe(true);
+    expect((await find()).recipes[0]).toHaveLength(40);
+    // An item saved by the first release, with one `recipe`, reads as a list on its next change.
+    expect((await post("set", { ...item, recipe: "Adobo" })).ok()).toBe(true);
+    expect((await post("update", { bought: true })).ok()).toBe(true);
+    const old = await find();
+    expect(old.recipes).toEqual(["Adobo"]);
+    expect(old).not.toHaveProperty("recipe");
     expect((await request.post("/shop/api/ops", { data: { kind: "delete", path: "items/r1" } })).ok()).toBe(true);
   });
 
@@ -279,7 +287,7 @@ test.describe("the page", () => {
     await expect(common.locator("li.empty")).toHaveText("Drag items here");
     await expect(page.locator("#toastT")).toHaveText("Moved Eggs to Adobo");
     const saved = await (await page.request.get("/shop/api/state")).json();
-    expect(saved.items.find((i: { name: string }) => i.name === "Eggs")?.recipe).toBe("Adobo");
+    expect(saved.items.find((i: { name: string }) => i.name === "Eggs")?.recipes).toEqual(["Adobo"]);
 
     // The edit sheet moves it back: an empty recipe is Common.
     await adobo.locator("li", { hasText: "Eggs" }).locator(".pen").click();
@@ -287,6 +295,41 @@ test.describe("the page", () => {
     await page.fill("#eRecipe", "");
     await page.click("#eForm .btn");
     await expect(common.locator("li", { hasText: "Eggs" })).toBeVisible();
+
+    // A shared ingredient: the same item for a second recipe adds up into one row, in Common.
+    await page.click("#rBtn");
+    await page.fill("#rNew", "Sinigang");
+    await page.press("#rNew", "Enter");
+    await page.fill("#aName", "2 bottles soy sauce");
+    await expect(page.locator("#preview")).toHaveText("Adds to Soy sauce for Sinigang: 4 bottles in all");
+    await page.press("#aName", "Enter");
+    await expect(page.locator("#toastT")).toHaveText("Soy sauce: now 4 bottles, for Adobo, Sinigang");
+    await expect(page.locator("#todo li[data-id]", { hasText: "Soy sauce" })).toHaveCount(1);
+    await expect(common.locator("li", { hasText: "Soy sauce" })).toContainText("4 bottles · Adobo, Sinigang");
+    await expect(adobo.locator("li.also")).toHaveText("Also uses Soy sauce, in Common");
+    const sinigang = page.locator('.grp[data-recipe="Sinigang"]');
+    await expect(sinigang.locator("li.also")).toHaveText("Also uses Soy sauce, in Common");
+
+    // Units that cannot be added up stay two rows, each pointing at the other.
+    await page.fill("#aName", "1 pack soy sauce");
+    await page.press("#aName", "Enter");
+    await expect(sinigang.locator("li", { hasText: "1 pack" })).toContainText("also in Common");
+    await expect(common.locator("li", { hasText: "4 bottles" })).toContainText("also in Sinigang");
+
+    // Sort mode: pick items, then add them to a recipe in one go.
+    await page.click("#sortBtn");
+    await expect(page.locator("#add")).toBeHidden();
+    await common.locator("li", { hasText: "Eggs" }).locator(".row").click();
+    await expect(page.locator("#sortN")).toHaveText("1 item picked");
+    await page.click("#sortGo");
+    await expect(page.locator("#rT")).toHaveText("Add 1 item to");
+    await page.click('#rList [data-pick="Sinigang"]');
+    await expect(sinigang.locator("li", { hasText: "Eggs" })).toBeVisible();
+    await expect(page.locator("#todo li", { hasText: "Eggs" })).not.toHaveClass(/done/);
+    await page.click("#sortDone");
+    await expect(page.locator("#add")).toBeVisible();
+    const after = await (await page.request.get("/shop/api/state")).json();
+    expect(after.items.find((i: { name: string }) => i.name === "Eggs")?.recipes).toEqual(["Sinigang"]);
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     expect(errors).toEqual([]);

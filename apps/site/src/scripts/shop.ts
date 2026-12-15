@@ -4,7 +4,7 @@
  * and is sent, in order, when the signal returns. Everyone else's changes arrive by polling
  * /shop/api/state every few seconds while the page is open.
  */
-import { parseItem, UNITS, type Unit } from "../lib/shop-parse";
+import { MAX_QTY, parseItem, UNITS, type Unit } from "../lib/shop-parse";
 
 type Item = {
   name: string;
@@ -15,8 +15,11 @@ type Item = {
   addedBy: string | null;
   boughtAt: number | null;
   boughtBy: string | null;
-  /** The recipe the item is grouped under; none means "Common". */
-  recipe?: string;
+  /**
+   * The recipes that use this item. One: listed under that recipe. None, or two and more (a
+   * shared ingredient): listed under Common.
+   */
+  recipes?: string[];
 };
 type Trip = { amount: number | null; at: number; by: string | null; count: number; items: string[] };
 type Data = Record<string, unknown>;
@@ -93,6 +96,24 @@ const status = (t: string) => {
   $("status").textContent = t;
 };
 const who = (id: string | null) => (id && names[id]) || "Someone";
+
+/** Items saved by the first recipe release carry one `recipe`; read it as `recipes`. */
+function fromV1(d: Item & { recipe?: unknown }): Item {
+  const { recipe, ...rest } = d;
+  if (rest.recipes || typeof recipe !== "string") return rest;
+  return { ...rest, recipes: [recipe] };
+}
+const recs = (it: Item) => it.recipes ?? [];
+/** The group an item is listed under: its one recipe, or null for Common. */
+const home = (it: Item) => (recs(it).length === 1 ? (recs(it)[0] ?? null) : null);
+const key = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+const withRecipe = (list: string[], r: string) => (list.some((x) => key(x) === key(r)) ? list : [...list, r]);
+/** Shows a change at once; the next poll confirms it. */
+function patchLocal(id: string, patch: Partial<Item>) {
+  const it = baseItems.get(id);
+  if (it) baseItems.set(id, { ...it, ...patch });
+  refresh();
+}
 
 /* ———— talking to the server ———— */
 
@@ -228,7 +249,7 @@ function applyState(s: State) {
   if (!s.me) return;
   me = s.me;
   names = s.names ?? {};
-  baseItems = new Map((s.items ?? []).map(({ id, ...d }) => [id, d]));
+  baseItems = new Map((s.items ?? []).map(({ id, ...d }) => [id, fromV1(d)]));
   baseTrips = new Map((s.trips ?? []).map(({ id, ...d }) => [id, d]));
   version = s.v;
   $("meName").textContent = `Logged in as ${me.name}`;
@@ -335,13 +356,15 @@ $("logout").onclick = async () => {
 
 /* ———— rendering ———— */
 
-function row(id: string, it: Item, grip = false) {
+function row(id: string, it: Item, grip = false, note = "") {
   const bits = [amount(it)];
-  if (it.bought && it.recipe) bits.push(it.recipe);
+  if (recs(it).length && (it.bought || recs(it).length > 1)) bits.push(recs(it).join(", "));
+  if (note) bits.push(note);
   if (it.bought && it.boughtBy) bits.push(`by ${who(it.boughtBy)}`);
   else if (!it.bought && it.addedBy && it.addedBy !== me?.id) bits.push(`from ${who(it.addedBy)}`);
-  return `<li class="${it.bought ? "done" : ""}" data-id="${esc(id)}">
-    <button class="row" data-act="tick" aria-pressed="${it.bought}">
+  const on = sorting && !it.bought ? picked.has(id) : it.bought;
+  return `<li class="${it.bought ? "done" : ""}${sorting && picked.has(id) ? " picked" : ""}" data-id="${esc(id)}">
+    <button class="row" data-act="tick" aria-pressed="${on}">
       <span class="dot">${CHECK}</span>
       <span class="txt"><span class="n">${esc(it.name)}</span><span class="m">${esc(bits.join(" · "))}</span></span>
     </button>
@@ -361,20 +384,26 @@ function tripRow(id: string, t: Trip) {
 /** Every recipe on the list, oldest first, spelled as first written. */
 function recipeNames(): string[] {
   const first = new Map<string, [string, number]>();
-  for (const it of items.values()) {
-    if (!it.recipe) continue;
-    const k = it.recipe.toLowerCase();
-    const seen = first.get(k);
-    if (!seen || it.createdAt < seen[1]) first.set(k, [it.recipe, it.createdAt]);
-  }
+  for (const it of items.values())
+    for (const r of recs(it)) {
+      const k = key(r);
+      const seen = first.get(k);
+      if (!seen || it.createdAt < seen[1]) first.set(k, [r, it.createdAt]);
+    }
   return [...first.values()].sort((a, b) => a[1] - b[1]).map(([n]) => n);
 }
 /** A typed recipe name, cleaned, and matched to one already on the list so "adobo" joins "Adobo". */
 function pickRecipe(raw: string): string | null {
   const n = raw.replace(/\s+/g, " ").trim().slice(0, 40);
   if (!n) return null;
-  return recipeNames().find((r) => r.toLowerCase() === n.toLowerCase()) ?? cap(n);
+  return recipeNames().find((r) => key(r) === key(n)) ?? cap(n);
 }
+/** "adobo, Sinigang" typed in the edit sheet, as a list of recipes. */
+const pickRecipes = (raw: string) =>
+  raw.split(",").reduce<string[]>((l, part) => {
+    const r = pickRecipe(part);
+    return r ? withRecipe(l, r) : l;
+  }, []);
 
 let current: string | null = null;
 try {
@@ -392,19 +421,43 @@ function setRecipe(r: string | null) {
 }
 
 function group(todo: [string, Item][]) {
-  if (!todo.some(([, i]) => i.recipe)) return `<ul>${todo.map(([id, i]) => row(id, i)).join("")}</ul>`;
-  const groups = new Map<string, [string, Item][]>();
-  for (const r of recipeNames()) groups.set(r.toLowerCase(), []);
-  const other: [string, Item][] = [];
-  for (const e of todo) (e[1].recipe ? groups.get(e[1].recipe.toLowerCase()) : other)?.push(e);
-  const names = new Map(recipeNames().map((r) => [r.toLowerCase(), r]));
-  const part = (name: string | null, list: [string, Item][]) =>
-    `<section class="grp" data-recipe="${esc(name ?? "")}"><h3><span>${esc(name ?? "Common")} <i>${list.length}</i></span><button class="link" type="button" data-act="rcp" data-recipe="${esc(name ?? "")}" aria-label="Add items to ${esc(name ?? "Common")}">Add here</button></h3><ul>${
-      list.length ? list.map(([id, i]) => row(id, i, true)).join("") : `<li class="empty">Drag items here</li>`
-    }</ul></section>`;
+  if (!todo.some(([, i]) => recs(i).length)) return `<ul>${todo.map(([id, i]) => row(id, i)).join("")}</ul>`;
+  const names = recipeNames();
+  const groups = new Map<string, [string, Item][]>(names.map((r) => [key(r), []]));
+  const common: [string, Item][] = [];
+  for (const e of todo) {
+    const h = home(e[1]);
+    (h ? groups.get(key(h)) : common)?.push(e);
+  }
+  // The same name in two groups (units that cannot be added up): each row says where the other is.
+  const where = new Map<string, Set<string>>();
+  for (const [, i] of todo) {
+    const k = key(i.name);
+    where.set(k, (where.get(k) ?? new Set()).add(home(i) ?? "Common"));
+  }
+  const also = (i: Item, g: string) => {
+    const other = [...(where.get(key(i.name)) ?? [])].filter((x) => x !== g);
+    return other.length ? `also in ${other.join(", ")}` : "";
+  };
+  const part = (name: string | null, list: [string, Item][]) => {
+    const label = name ?? "Common";
+    const shared = name
+      ? todo.filter(([, i]) => recs(i).length > 1 && recs(i).some((r) => key(r) === key(name))).map(([, i]) => i.name)
+      : [];
+    const rows = list.map(([id, i]) => row(id, i, true, also(i, label))).join("");
+    return `<section class="grp" data-recipe="${esc(name ?? "")}"><h3><span>${esc(label)} <i>${list.length}</i></span><button class="link" type="button" data-act="rcp" data-recipe="${esc(name ?? "")}" aria-label="Add items to ${esc(label)}">Add here</button></h3><ul>${
+      rows || (shared.length ? "" : `<li class="empty">Drag items here</li>`)
+    }${shared.length ? `<li class="also">Also uses ${esc(shared.join(", "))}, in Common</li>` : ""}</ul></section>`;
+  };
   return [
-    ...[...groups.entries()].filter(([, l]) => l.length).map(([k, l]) => part(names.get(k) ?? k, l)),
-    part(null, other),
+    ...names
+      .filter(
+        (r) =>
+          groups.get(key(r))?.length ||
+          todo.some(([, i]) => recs(i).length > 1 && recs(i).some((x) => key(x) === key(r))),
+      )
+      .map((r) => part(r, groups.get(key(r)) ?? [])),
+    part(null, common),
   ].join("");
 }
 
@@ -427,6 +480,7 @@ function render() {
   $("done").innerHTML = done.map(([id, i]) => row(id, i)).join("");
   $("trips").innerHTML = tl.map(([id, t]) => tripRow(id, t)).join("");
   $("left").textContent = plural(todo.length, "item");
+  $("sortBtn").hidden = !todo.length && !sorting;
   $("sub").textContent = !ready
     ? "Loading…"
     : tl.length
@@ -469,14 +523,36 @@ function preview() {
   }
   const p = parseItem(v);
   const to = current ? ` to <b>${esc(current)}</b>` : "";
+  const hit = p.found && [...items.values()].find((i) => !i.bought && i.unit === p.unit && key(i.name) === key(p.name));
+  if (hit) {
+    const total = amount({ qty: Math.min(MAX_QTY, hit.qty + p.qty), unit: p.unit });
+    const usedBy = current ? ` for <b>${esc(current)}</b>` : "";
+    $("preview").innerHTML = `Adds to <b>${esc(hit.name)}</b>${usedBy}: <b>${esc(total)}</b> in all`;
+    return;
+  }
   $("preview").innerHTML = p.found
     ? `Adds <b>${esc(amount(p))}</b> of <b>${esc(cap(p.name))}</b>${to}`
     : `Adds <b>${esc(cap(p.name))}</b>${to}, then asks how much`;
 }
 setRecipe(current);
 input("aName").oninput = preview;
-const addItem = (name: string, qty: number, unit: Unit) =>
-  send({
+/** Adds an item, or adds to the same item already on the list (same name and unit, not yet bought). */
+async function addItem(name: string, qty: number, unit: Unit): Promise<boolean> {
+  const hit = [...items.entries()].find(([, i]) => !i.bought && i.unit === unit && key(i.name) === key(name));
+  if (hit) {
+    const [id, it] = hit;
+    const before = { qty: it.qty, recipes: recs(it) };
+    const after = { qty: Math.min(MAX_QTY, it.qty + qty), recipes: current ? withRecipe(recs(it), current) : recs(it) };
+    patchLocal(id, after);
+    if (!(await send({ kind: "update", path: `items/${id}`, data: after }))) return false;
+    const usedBy = after.recipes.length > 1 ? `, for ${after.recipes.join(", ")}` : "";
+    toast(`${it.name}: now ${amount({ qty: after.qty, unit })}${usedBy}`, async () => {
+      patchLocal(id, before);
+      await send({ kind: "update", path: `items/${id}`, data: before });
+    });
+    return true;
+  }
+  return send({
     kind: "set",
     path: `items/${newId("i")}`,
     data: {
@@ -486,9 +562,10 @@ const addItem = (name: string, qty: number, unit: Unit) =>
       bought: false,
       createdAt: Date.now(),
       addedBy: me?.id ?? null,
-      ...(current ? { recipe: current } : {}),
+      ...(current ? { recipes: [current] } : {}),
     },
   });
+}
 const cleared = () => {
   input("aName").value = "";
   preview();
@@ -578,18 +655,19 @@ async function endDrag(drop: boolean) {
   drag = null;
   const it = items.get(id);
   const to = over?.dataset.recipe || null;
-  if (stale || !drop || !it || !over || (it.recipe ?? null) === to) {
+  const moves = drop && it && over && (home(it) ? key(home(it) ?? "") : null) !== (to ? key(to) : null);
+  if (stale || !moves) {
     stale = false;
     render();
   }
-  if (drop && it && over && (it.recipe ?? null) !== to) {
-    const { recipe: _, ...rest } = it;
-    baseItems.set(id, to ? { ...rest, recipe: to } : rest); // shown at once; the next poll confirms it
-    refresh();
-    await send({ kind: "update", path: `items/${id}`, data: { recipe: to } });
-    toast(`Moved ${it.name} to ${to ?? "Common"}`, () =>
-      send({ kind: "update", path: `items/${id}`, data: { recipe: it.recipe ?? null } }),
-    );
+  if (moves && it) {
+    const before = recs(it);
+    patchLocal(id, { recipes: to ? [to] : [] });
+    await send({ kind: "update", path: `items/${id}`, data: { recipes: to ? [to] : [] } });
+    toast(`Moved ${it.name} to ${to ?? "Common"}`, async () => {
+      patchLocal(id, { recipes: before });
+      await send({ kind: "update", path: `items/${id}`, data: { recipes: before } });
+    });
   }
 }
 $("todo").addEventListener("pointerup", () => void endDrag(true));
@@ -597,33 +675,77 @@ $("todo").addEventListener("pointercancel", () => void endDrag(false));
 
 /* ———— choosing the recipe to add to ———— */
 
-$("rBtn").onclick = () => {
+/** The recipe sheet chooses where new items go, or, in sort mode, where the picked items go. */
+function openPicker(title: string) {
   const list = recipeNames();
-  if (current && !list.some((r) => r.toLowerCase() === current?.toLowerCase())) list.push(current);
+  const mark = sorting ? null : current;
+  if (current && !list.some((r) => key(r) === key(current ?? ""))) list.push(current);
+  $("rT").textContent = title;
   $("rList").innerHTML = [...list, ""]
     .map(
       (r) =>
-        `<button type="button" class="ghost${(r || null) === current ? " on" : ""}" data-pick="${esc(r)}">${esc(r || "Common")}</button>`,
+        `<button type="button" class="ghost${!sorting && (r || null) === mark ? " on" : ""}" data-pick="${esc(r)}">${esc(r || "Common")}</button>`,
     )
     .join("");
   input("rNew").value = "";
   dialog("rDlg").showModal();
-};
+}
+$("rBtn").onclick = () => openPicker("Add items to");
+function chosen(r: string | null) {
+  dialog("rDlg").close();
+  if (sorting) return void sortInto(r);
+  setRecipe(r);
+  input("aName").focus();
+}
 $("rList").onclick = (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>("[data-pick]");
-  if (!b) return;
-  setRecipe(b.dataset.pick || null);
-  dialog("rDlg").close();
-  input("aName").focus();
+  if (b) chosen(b.dataset.pick || null);
 };
 $("rForm").onsubmit = (e) => {
   e.preventDefault();
   const r = pickRecipe(input("rNew").value);
   if (!r) return input("rNew").focus();
-  setRecipe(r);
-  dialog("rDlg").close();
-  input("aName").focus();
+  chosen(r);
 };
+
+/* ———— sort mode: pick items from the list, then add them to a recipe in one go ———— */
+
+let sorting = false;
+const picked = new Set<string>();
+function sortBar() {
+  document.body.classList.toggle("sorting", sorting);
+  $("add").hidden = sorting;
+  $("sortBar").hidden = !sorting;
+  $("sortBtn").textContent = sorting ? "Done sorting" : "Sort into recipes";
+  $("sortN").textContent = picked.size ? `${plural(picked.size, "item")} picked` : "Tap the items for one recipe";
+  $<HTMLButtonElement>("sortGo").disabled = !picked.size;
+}
+function setSorting(on: boolean) {
+  sorting = on;
+  picked.clear();
+  sortBar();
+  render();
+}
+$("sortBtn").onclick = () => setSorting(!sorting);
+$("sortDone").onclick = () => setSorting(false);
+$("sortGo").onclick = () => openPicker(`Add ${plural(picked.size, "item")} to`);
+/** A recipe joins each picked item's recipes; Common takes every recipe off them. */
+async function sortInto(r: string | null) {
+  const moves = [...picked].flatMap((id) => {
+    const it = items.get(id);
+    return it ? [{ id, before: recs(it), after: r ? withRecipe(recs(it), r) : [] }] : [];
+  });
+  picked.clear();
+  for (const m of moves) patchLocal(m.id, { recipes: m.after });
+  sortBar();
+  for (const m of moves) await send({ kind: "update", path: `items/${m.id}`, data: { recipes: m.after } });
+  toast(`${plural(moves.length, "item")} to ${r ?? "Common"}`, async () => {
+    for (const m of moves) {
+      patchLocal(m.id, { recipes: m.before });
+      await send({ kind: "update", path: `items/${m.id}`, data: { recipes: m.before } });
+    }
+  });
+}
 
 /* ———— editing an item ———— */
 
@@ -635,7 +757,7 @@ function openEdit(id: string) {
   input("eName").value = it.name;
   input("eQty").value = String(it.qty);
   $<HTMLSelectElement>("eUnit").value = it.unit;
-  input("eRecipe").value = it.recipe ?? "";
+  input("eRecipe").value = recs(it).join(", ");
   $("recipes").innerHTML = recipeNames()
     .map((r) => `<option value="${esc(r)}"></option>`)
     .join("");
@@ -654,7 +776,7 @@ $("eForm").onsubmit = async (e) => {
       name,
       qty: num(input("eQty").value) || 1,
       unit: $<HTMLSelectElement>("eUnit").value,
-      recipe: pickRecipe(input("eRecipe").value),
+      recipes: pickRecipes(input("eRecipe").value),
     },
   });
 };
@@ -683,6 +805,12 @@ document.addEventListener("click", (e) => {
   const it = items.get(id);
   if (!it) return;
   if (el.dataset.act === "edit") return openEdit(id);
+  if (sorting) {
+    if (it.bought) return;
+    if (!picked.delete(id)) picked.add(id);
+    sortBar();
+    return render();
+  }
   void send({
     kind: "update",
     path: `items/${id}`,
