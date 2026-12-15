@@ -1,0 +1,140 @@
+---
+import { env } from "cloudflare:workers";
+import Base from "../../components/templates/Base.astro";
+import { verifyAccess } from "../../lib/access";
+import { adminEmail } from "../../lib/admin-env";
+import { addMember, cleanName, listMembers, removeMember, renewCode } from "../../lib/shop";
+
+export const prerender = false;
+
+/**
+ * Who may use the family shopping list at /shop: add a person to get their 6-digit code,
+ * give them a new code, or remove them (which logs out their phones).
+ */
+const email = await adminEmail(Astro.request, verifyAccess);
+if (!email) return new Response("Forbidden", { status: 403 });
+if (!env.DB) return new Response("The database is unavailable.", { status: 503 });
+
+if (Astro.request.method === "POST") {
+  if (Astro.request.headers.get("origin") !== Astro.url.origin)
+    return new Response("Rejected: not sent from this page.", { status: 403 });
+  const form = await Astro.request.formData();
+  const action = String(form.get("action") ?? "");
+  const id = String(form.get("id") ?? "");
+  let changed = id;
+  if (action === "add") {
+    const name = cleanName(form.get("name"));
+    if (!name) return Astro.redirect("/admin/shop", 303);
+    changed = (await addMember(env.DB, name)).id;
+  } else if (action === "renew") await renewCode(env.DB, id);
+  else if (action === "remove") await removeMember(env.DB, id);
+  return Astro.redirect(
+    `/admin/shop${changed && action !== "remove" ? `?new=${encodeURIComponent(changed)}` : ""}`,
+    303,
+  );
+}
+
+const members = await listMembers(env.DB);
+const fresh = Astro.url.searchParams.get("new");
+const listUrl = new URL("/shop", Astro.url).href;
+---
+
+<Base title="Shopping list · admin" description="Private dashboard" noindex>
+  <div class="page">
+    <header class="stack-8">
+      <p class="micro">Signed in as {email} · <a href="/admin">applications</a></p>
+      <h1 class="display">shopping list</h1>
+      <p class="text-2">
+        Send each person the link <a href="/shop">{listUrl}</a> and their code. They enter it once per phone.
+      </p>
+    </header>
+
+    <section class="section" aria-labelledby="add-title">
+      <h2 id="add-title">Add a person</h2>
+      <form method="post" class="row">
+        <input type="hidden" name="action" value="add" />
+        <label class="visually-hidden" for="name">Name</label>
+        <input id="name" name="name" required maxlength="40" placeholder="Name, e.g. Mama" autocomplete="off" />
+        <button type="submit" class="button button-ink">Get a code</button>
+      </form>
+    </section>
+
+    <section class="section" aria-labelledby="people-title">
+      <h2 id="people-title">People ({members.length})</h2>
+      {members.length === 0 && <p class="text-2">Nobody yet. Add someone above.</p>}
+      <ul class="list-plain people">
+        {
+          members.map((m) => (
+            <li class:list={{ fresh: m.id === fresh }}>
+              <div>
+                <p class="who">{m.name}</p>
+                <p class="micro text-2">
+                  {m.phones === 1 ? "1 phone" : `${m.phones} phones`} logged in
+                </p>
+              </div>
+              <p class="code" aria-label={`Code for ${m.name}`}>
+                {m.code}
+              </p>
+              <form method="post">
+                <input type="hidden" name="id" value={m.id} />
+                <button type="submit" name="action" value="renew" class="button button-outline">
+                  New code
+                </button>
+                <button type="submit" name="action" value="remove" class="button button-outline">
+                  Remove
+                </button>
+              </form>
+            </li>
+          ))
+        }
+      </ul>
+      <p class="micro text-2">
+        A new code stops the old one working; phones already logged in stay in. Remove logs that person out everywhere.
+      </p>
+    </section>
+  </div>
+</Base>
+
+<style>
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .row input {
+    flex: 1 1 200px;
+    min-height: 44px;
+    padding: 0 12px;
+    font: inherit;
+    color: var(--ink);
+    background: var(--raised);
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+  }
+  .people li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 16px;
+    align-items: center;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .people li.fresh .code {
+    color: var(--seal);
+  }
+  .people form {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .who {
+    font-weight: 600;
+  }
+  .code {
+    font-family: var(--font-mono);
+    font-size: 24px;
+    letter-spacing: 0.08em;
+    font-variant-numeric: tabular-nums;
+  }
+</style>

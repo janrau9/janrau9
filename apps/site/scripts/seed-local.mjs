@@ -28,6 +28,11 @@ INSERT INTO applications (slug, company, role, post_hash, status, created_at) VA
   ON CONFLICT DO NOTHING;
 INSERT INTO variants (slug, variant_json, cv_version) VALUES ('withdrawn-co-wthdr', ${q(JSON.stringify(JSON.parse(variant)))}, 'test')
   ON CONFLICT DO NOTHING;
+DELETE FROM shop_sessions;
+DELETE FROM shop_attempts;
+DELETE FROM shop_docs;
+DELETE FROM shop_members WHERE id = 'mtest';
+INSERT INTO shop_members (id, name, code, created_at) VALUES ('mtest', 'Test Mama', '424242', 0);
 `;
 const sqlFile = new URL("../.wrangler/seed.sql", import.meta.url).pathname;
 writeFileSync(sqlFile, sql);

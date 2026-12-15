@@ -186,3 +186,20 @@ test.describe("scheduled emails, as a dry run", () => {
     expect(emails[0]?.text).toContain("https://janrau.dev/admin/review/");
   });
 });
+
+test("the shopping list admin gives a person a code, a new one, and removes them", async ({ page }) => {
+  await page.goto("/admin/shop");
+  await page.fill("#name", "Lola Test");
+  await page.getByRole("button", { name: "Get a code" }).click();
+  const row = page.locator("li", { hasText: "Lola Test" });
+  const code = row.getByLabel("Code for Lola Test");
+  await expect(code).toHaveText(/^\d{6}$/);
+  const first = (await code.textContent())?.trim();
+
+  await row.getByRole("button", { name: "New code" }).click();
+  await expect(code).toHaveText(/^\d{6}$/);
+  expect((await code.textContent())?.trim()).not.toBe(first);
+
+  await row.getByRole("button", { name: "Remove" }).click();
+  await expect(page.locator("li", { hasText: "Lola Test" })).toHaveCount(0);
+});

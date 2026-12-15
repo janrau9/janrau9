@@ -1,0 +1,494 @@
+---
+import "@fontsource/geist-sans/400.css";
+import "@fontsource/geist-sans/600.css";
+import "../styles/tokens.css";
+
+/**
+ * The family shopping list. A static shell: the script asks /shop/api/state for the list,
+ * and shows the code screen when this phone has no session. Codes come from /admin/shop.
+ */
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Shopping list</title>
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#f6f4f0" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0a0a11" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <!-- code screen -->
+    <section id="gate" class="gate" hidden>
+      <h1>Shopping list</h1>
+      <form id="codeForm" autocomplete="off">
+        <label for="code">Enter your 6-digit code</label>
+        <input
+          id="code"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          pattern="[0-9]*"
+          maxlength="6"
+          placeholder="000000"
+          enterkeyhint="go"
+        />
+        <button class="btn" type="submit" id="codeBtn">Open the list</button>
+        <p class="status" id="codeMsg" role="status"></p>
+      </form>
+    </section>
+
+    <!-- the list -->
+    <main id="app" hidden>
+      <header>
+        <p>Left to buy</p>
+        <b id="left">0 items</b>
+        <p id="sub">Loading…</p>
+      </header>
+      <p class="status" id="status" role="status"></p>
+
+      <ul id="todo"></ul>
+      <h2 id="gotH" hidden><span id="gotT">In the cart</span><button class="link" id="checkout" type="button">Checkout</button></h2>
+      <ul id="done"></ul>
+      <h2 id="tripH" hidden>Trips</h2>
+      <ul id="trips"></ul>
+      <p class="foot"><span id="meName"></span> · <button class="link quiet" id="logout" type="button">Log out</button></p>
+    </main>
+
+    <div class="toast" id="toast" hidden role="status"><span id="toastT"></span><button id="toastB" type="button">Undo</button></div>
+
+    <div class="bar" id="bar" hidden>
+      <form id="add" autocomplete="off">
+        <div id="preview" aria-live="polite"></div>
+        <input id="aName" maxlength="80" placeholder="Add an item" aria-label="Item, with an amount if you like" enterkeyhint="done" autocapitalize="sentences" />
+        <button class="btn" type="submit">Add</button>
+      </form>
+    </div>
+
+    <dialog id="qDlg" aria-labelledby="qT">
+      <form id="qForm" autocomplete="off">
+        <h3 id="qT">How much?</h3>
+        <label>Quantity<input id="qQty" type="number" inputmode="decimal" min="0" step="any" value="1" autofocus enterkeyhint="done" /></label>
+        <label>Unit<select id="qUnit"></select></label>
+        <div class="acts"><button class="ghost" type="button" data-close>Cancel</button><button class="btn" type="submit" id="qBtn">Add to list</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="eDlg" aria-labelledby="eT">
+      <form id="eForm" class="calm" autocomplete="off" tabindex="-1" autofocus>
+        <label class="wide" id="eT">Item<input id="eName" required maxlength="80" /></label>
+        <label>Quantity<input id="eQty" type="number" inputmode="decimal" min="0" step="any" /></label>
+        <label>Unit<select id="eUnit"></select></label>
+        <div class="acts"><button class="ghost del" type="button" id="eDel">Delete</button><button class="ghost" type="button" data-close>Cancel</button><button class="btn" type="submit">Save</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="cDlg" aria-labelledby="cT">
+      <form id="cForm" autocomplete="off">
+        <h3 id="cT">Done shopping?</h3>
+        <p id="cP"></p>
+        <label class="wide">Receipt total<span class="peso"><input id="cAmt" type="number" inputmode="decimal" min="0" step="any" placeholder="0.00" autofocus enterkeyhint="done" /></span></label>
+        <div class="acts"><button class="ghost" type="button" data-close>Cancel</button><button class="btn" type="submit" id="cBtn">Save trip</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="tDlg" aria-labelledby="tT">
+      <form id="tForm" autocomplete="off">
+        <h3 id="tT">Trip</h3>
+        <label class="wide">Receipt total<span class="peso"><input id="tAmt" type="number" inputmode="decimal" min="0" step="any" placeholder="0.00" autofocus enterkeyhint="done" /></span></label>
+        <div class="acts"><button class="ghost del" type="button" id="tDel">Delete</button><button class="ghost" type="button" data-close>Cancel</button><button class="btn" type="submit">Save</button></div>
+      </form>
+    </dialog>
+
+    <script>
+      import "../scripts/shop";
+    </script>
+  </body>
+</html>
+
+<style is:global>
+  /* Fontsource names the family "Geist Sans"; global.css makes the same correction to the tokens. */
+  :root {
+    --font-sans: "Geist Sans", system-ui, sans-serif;
+  }
+  * {
+    box-sizing: border-box;
+    min-width: 0;
+  }
+  body {
+    margin: 0;
+    background: var(--ground);
+    color: var(--ink);
+    font: 17px/1.45 var(--font-sans);
+    overflow-x: clip;
+  }
+  [hidden] {
+    display: none !important;
+  }
+  main,
+  .gate {
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 16px 16px 170px;
+  }
+  .gate {
+    padding-top: 15vh;
+  }
+  .gate h1 {
+    font-size: clamp(32px, 9vw, 44px);
+    line-height: 1.05;
+    margin: 0 0 24px;
+  }
+  .gate form {
+    display: grid;
+    gap: 12px;
+  }
+  .gate label {
+    font-size: 15px;
+  }
+  .gate input {
+    font-size: 32px;
+    height: 64px;
+    letter-spacing: 0.3em;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  header {
+    padding: 4px 0 12px;
+  }
+  header p {
+    margin: 0;
+    font-size: 15px;
+    color: var(--text-2);
+  }
+  #left {
+    display: block;
+    font-size: clamp(36px, 11vw, 52px);
+    line-height: 1.05;
+    font-weight: 600;
+    color: var(--seal);
+    margin: 2px 0 4px;
+  }
+  #sub {
+    font-variant-numeric: tabular-nums;
+  }
+  .status {
+    font-size: 15px;
+    color: var(--seal);
+    margin: 0 0 8px;
+  }
+  .status:empty {
+    display: none;
+  }
+  h2 {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-2);
+    margin: 20px 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 44px;
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  li {
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid var(--line);
+  }
+  li .row {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 64px;
+    padding: 8px 0;
+    background: none;
+    border: 0;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+  .dot {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 2px solid var(--text-3);
+    display: grid;
+    place-items: center;
+  }
+  .dot svg {
+    width: 18px;
+    height: 18px;
+    opacity: 0;
+    stroke: var(--ground);
+  }
+  li.done .dot {
+    background: var(--ink);
+    border-color: var(--ink);
+  }
+  li.done .dot svg {
+    opacity: 1;
+  }
+  .txt {
+    flex: 1;
+    display: grid;
+  }
+  .n {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .m {
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  li.done .n {
+    text-decoration: line-through;
+    color: var(--text-3);
+  }
+  .cost {
+    font-weight: 600;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .pen {
+    flex: none;
+    width: 48px;
+    height: 48px;
+    display: grid;
+    place-items: center;
+    background: none;
+    border: 0;
+    color: var(--text-2);
+    cursor: pointer;
+    border-radius: 12px;
+  }
+  .pen svg {
+    width: 20px;
+    height: 20px;
+  }
+  .trip .row {
+    min-height: 52px;
+    cursor: default;
+  }
+  .empty {
+    color: var(--text-2);
+    padding: 16px 0;
+    border: 0;
+  }
+  button {
+    font: inherit;
+    cursor: pointer;
+  }
+  .link {
+    background: none;
+    border: 0;
+    color: var(--seal);
+    font-weight: 600;
+    height: 44px;
+    padding: 0 4px;
+  }
+  .link.quiet {
+    color: var(--text-2);
+    font-weight: 400;
+    text-decoration: underline;
+  }
+  .foot {
+    margin: 32px 0 0;
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  :focus-visible {
+    outline: 3px solid var(--seal);
+    outline-offset: 2px;
+  }
+  .calm:focus-visible {
+    outline: none;
+  }
+  input,
+  select {
+    font: inherit;
+    font-size: 16px;
+    color: var(--ink);
+    background: var(--raised);
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    padding: 0 14px;
+    height: 48px;
+    width: 100%;
+  }
+  input[type="number"] {
+    appearance: textfield;
+  }
+  input::-webkit-inner-spin-button,
+  input::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
+  }
+  .btn {
+    height: 48px;
+    padding: 0 8px;
+    border-radius: 12px;
+    border: 0;
+    background: var(--seal);
+    color: #fff;
+    font-weight: 600;
+  }
+  .btn:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .ghost {
+    height: 48px;
+    padding: 0 8px;
+    border-radius: 12px;
+    border: 1px solid var(--line-strong);
+    background: none;
+    color: var(--ink);
+    font-weight: 600;
+  }
+  label {
+    display: grid;
+    gap: 4px;
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  .bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    background: var(--ground);
+    border-top: 1px solid var(--line);
+    padding: 6px 12px calc(10px + env(safe-area-inset-bottom));
+  }
+  .bar form {
+    max-width: 640px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 8px;
+  }
+  #preview {
+    grid-column: 1 / -1;
+    font-size: 14px;
+    color: var(--text-2);
+    min-height: 22px;
+    padding: 0 4px;
+    overflow-wrap: anywhere;
+  }
+  #preview b {
+    color: var(--ink);
+  }
+  .bar input {
+    background: var(--surface);
+  }
+  .bar .btn {
+    padding: 0 20px;
+  }
+  dialog {
+    margin: auto auto 0;
+    border: 0;
+    border-radius: 20px 20px 0 0;
+    padding: 20px 16px calc(16px + env(safe-area-inset-bottom));
+    width: 100%;
+    max-width: 640px;
+    background: var(--raised);
+    color: var(--ink);
+  }
+  dialog::backdrop {
+    background: var(--scrim);
+  }
+  dialog form {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px;
+  }
+  dialog h3 {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: 22px;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+  }
+  dialog .wide,
+  dialog p {
+    grid-column: 1 / -1;
+  }
+  dialog p {
+    margin: -6px 0 0;
+    color: var(--text-2);
+    font-size: 15px;
+  }
+  dialog .acts {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .peso {
+    position: relative;
+  }
+  .peso input {
+    padding-left: 34px;
+    font-size: 22px;
+    height: 56px;
+    font-weight: 600;
+  }
+  .peso::before {
+    content: "₱";
+    position: absolute;
+    left: 14px;
+    bottom: 13px;
+    font-size: 22px;
+    font-weight: 600;
+    color: var(--text-3);
+  }
+  .del {
+    color: var(--seal);
+  }
+  .toast {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(110px + env(safe-area-inset-bottom));
+    max-width: 616px;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: var(--ink);
+    color: var(--ground);
+    padding: 4px 4px 4px 16px;
+    border-radius: 12px;
+  }
+  .toast button {
+    background: none;
+    border: 0;
+    color: inherit;
+    font-weight: 600;
+    height: 44px;
+    padding: 0 14px;
+  }
+  @media (min-width: 700px) {
+    main {
+      padding-top: 32px;
+    }
+    dialog {
+      margin: auto;
+      border-radius: 20px;
+    }
+  }
+</style>
