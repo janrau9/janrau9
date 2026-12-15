@@ -49,7 +49,7 @@ import "../styles/tokens.css";
       </header>
       <p class="status" id="status" role="status"></p>
 
-      <ul id="todo"></ul>
+      <div id="todo"></div>
       <h2 id="gotH" hidden><span id="gotT">In the cart</span><button class="link" id="checkout" type="button">Checkout</button></h2>
       <ul id="done"></ul>
       <h2 id="tripH" hidden>Trips</h2>
@@ -61,6 +61,7 @@ import "../styles/tokens.css";
 
     <div class="bar" id="bar" hidden>
       <form id="add" autocomplete="off">
+        <button class="chip" type="button" id="rBtn">Adding to <b>Common</b></button>
         <div id="preview" aria-live="polite"></div>
         <input id="aName" maxlength="80" placeholder="Add an item" aria-label="Item, with an amount if you like" enterkeyhint="done" autocapitalize="sentences" />
         <button class="btn" type="submit">Add</button>
@@ -81,7 +82,18 @@ import "../styles/tokens.css";
         <label class="wide" id="eT">Item<input id="eName" required maxlength="80" /></label>
         <label>Quantity<input id="eQty" type="number" inputmode="decimal" min="0" step="any" /></label>
         <label>Unit<select id="eUnit"></select></label>
+        <label class="wide">Recipe, empty for Common<input id="eRecipe" maxlength="40" list="recipes" /></label>
+        <datalist id="recipes"></datalist>
         <div class="acts"><button class="ghost del" type="button" id="eDel">Delete</button><button class="ghost" type="button" data-close>Cancel</button><button class="btn" type="submit">Save</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="rDlg" aria-labelledby="rT">
+      <form id="rForm" autocomplete="off">
+        <h3 id="rT">Add items to</h3>
+        <div class="wide picks" id="rList"></div>
+        <label class="wide">Or a new recipe<input id="rNew" maxlength="40" placeholder="e.g. Adobo" enterkeyhint="done" autocapitalize="sentences" /></label>
+        <div class="acts"><button class="ghost" type="button" data-close>Cancel</button><button class="btn" type="submit">Use it</button></div>
       </form>
     </dialog>
 
@@ -131,7 +143,7 @@ import "../styles/tokens.css";
   .gate {
     max-width: 640px;
     margin: 0 auto;
-    padding: 16px 16px 170px;
+    padding: 16px 16px 210px;
   }
   .gate {
     padding-top: 15vh;
@@ -462,7 +474,7 @@ import "../styles/tokens.css";
     position: fixed;
     left: 12px;
     right: 12px;
-    bottom: calc(110px + env(safe-area-inset-bottom));
+    bottom: calc(150px + env(safe-area-inset-bottom));
     max-width: 616px;
     margin: 0 auto;
     display: flex;
@@ -481,6 +493,98 @@ import "../styles/tokens.css";
     font-weight: 600;
     height: 44px;
     padding: 0 14px;
+  }
+  .chip {
+    grid-column: 1 / -1;
+    justify-self: start;
+    max-width: 100%;
+    height: 36px;
+    padding: 0 14px;
+    border-radius: 18px;
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    color: var(--text-2);
+    font-size: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chip b {
+    color: var(--ink);
+  }
+  .chip.on {
+    border-color: var(--seal);
+  }
+  .picks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .picks .ghost {
+    height: 44px;
+    padding: 0 16px;
+    overflow-wrap: anywhere;
+  }
+  .picks .ghost.on {
+    border-color: var(--seal);
+    color: var(--seal);
+  }
+  .grp {
+    border-radius: 12px;
+    transition: background-color 0.15s;
+  }
+  .grp h3 {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-2);
+    margin: 16px 0 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 44px;
+  }
+  .grp h3 i {
+    font-style: normal;
+    font-weight: 400;
+    color: var(--text-3);
+  }
+  .grp .link {
+    font-size: 14px;
+  }
+  .grp.drop {
+    background: var(--surface);
+    outline: 2px dashed var(--seal);
+    outline-offset: 2px;
+  }
+  .grip {
+    flex: none;
+    width: 40px;
+    height: 48px;
+    display: grid;
+    place-items: center;
+    color: var(--text-3);
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .grip svg {
+    width: 20px;
+    height: 20px;
+  }
+  li.dragging {
+    opacity: 0.35;
+  }
+  .ghostrow {
+    position: fixed;
+    z-index: 10;
+    pointer-events: none;
+    background: var(--raised);
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    padding: 0 8px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
   }
   @media (min-width: 700px) {
     main {

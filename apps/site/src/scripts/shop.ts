@@ -15,6 +15,8 @@ type Item = {
   addedBy: string | null;
   boughtAt: number | null;
   boughtBy: string | null;
+  /** The recipe the item is grouped under; none means "Common". */
+  recipe?: string;
 };
 type Trip = { amount: number | null; at: number; by: string | null; count: number; items: string[] };
 type Data = Record<string, unknown>;
@@ -33,6 +35,8 @@ const TIMEOUT_MS = 8000;
 const Q_KEY = "shop-queue-v1";
 /** The last list this phone saw, so the page opens with no signal. */
 const S_KEY = "shop-state-v1";
+/** The recipe this phone is adding to. Each phone picks its own. */
+const R_KEY = "shop-recipe-v1";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = (id: string) => $<HTMLInputElement>(id);
@@ -64,6 +68,8 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const newId = (p: string) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const CHECK =
   '<svg viewBox="0 0 24 24" fill="none" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const GRIP =
+  '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.6"/><circle cx="15" cy="6" r="1.6"/><circle cx="9" cy="12" r="1.6"/><circle cx="15" cy="12" r="1.6"/><circle cx="9" cy="18" r="1.6"/><circle cx="15" cy="18" r="1.6"/></svg>';
 const PEN =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>';
 
@@ -329,8 +335,9 @@ $("logout").onclick = async () => {
 
 /* ———— rendering ———— */
 
-function row(id: string, it: Item) {
+function row(id: string, it: Item, grip = false) {
   const bits = [amount(it)];
+  if (it.bought && it.recipe) bits.push(it.recipe);
   if (it.bought && it.boughtBy) bits.push(`by ${who(it.boughtBy)}`);
   else if (!it.bought && it.addedBy && it.addedBy !== me?.id) bits.push(`from ${who(it.addedBy)}`);
   return `<li class="${it.bought ? "done" : ""}" data-id="${esc(id)}">
@@ -338,6 +345,7 @@ function row(id: string, it: Item) {
       <span class="dot">${CHECK}</span>
       <span class="txt"><span class="n">${esc(it.name)}</span><span class="m">${esc(bits.join(" · "))}</span></span>
     </button>
+    ${grip ? `<span class="grip" aria-hidden="true" title="Drag to another recipe">${GRIP}</span>` : ""}
     <button class="pen" data-act="edit" aria-label="Edit ${esc(it.name)}">${PEN}</button>
   </li>`;
 }
@@ -350,7 +358,61 @@ function tripRow(id: string, t: Trip) {
     <button class="pen" data-act="trip" aria-label="Edit trip">${PEN}</button></li>`;
 }
 
+/** Every recipe on the list, oldest first, spelled as first written. */
+function recipeNames(): string[] {
+  const first = new Map<string, [string, number]>();
+  for (const it of items.values()) {
+    if (!it.recipe) continue;
+    const k = it.recipe.toLowerCase();
+    const seen = first.get(k);
+    if (!seen || it.createdAt < seen[1]) first.set(k, [it.recipe, it.createdAt]);
+  }
+  return [...first.values()].sort((a, b) => a[1] - b[1]).map(([n]) => n);
+}
+/** A typed recipe name, cleaned, and matched to one already on the list so "adobo" joins "Adobo". */
+function pickRecipe(raw: string): string | null {
+  const n = raw.replace(/\s+/g, " ").trim().slice(0, 40);
+  if (!n) return null;
+  return recipeNames().find((r) => r.toLowerCase() === n.toLowerCase()) ?? cap(n);
+}
+
+let current: string | null = null;
+try {
+  current = localStorage.getItem(R_KEY) || null;
+} catch {}
+function setRecipe(r: string | null) {
+  current = r;
+  try {
+    if (r) localStorage.setItem(R_KEY, r);
+    else localStorage.removeItem(R_KEY);
+  } catch {}
+  $("rBtn").innerHTML = `Adding to <b>${esc(r ?? "Common")}</b>`;
+  $("rBtn").classList.toggle("on", !!r);
+  preview();
+}
+
+function group(todo: [string, Item][]) {
+  if (!todo.some(([, i]) => i.recipe)) return `<ul>${todo.map(([id, i]) => row(id, i)).join("")}</ul>`;
+  const groups = new Map<string, [string, Item][]>();
+  for (const r of recipeNames()) groups.set(r.toLowerCase(), []);
+  const other: [string, Item][] = [];
+  for (const e of todo) (e[1].recipe ? groups.get(e[1].recipe.toLowerCase()) : other)?.push(e);
+  const names = new Map(recipeNames().map((r) => [r.toLowerCase(), r]));
+  const part = (name: string | null, list: [string, Item][]) =>
+    `<section class="grp" data-recipe="${esc(name ?? "")}"><h3><span>${esc(name ?? "Common")} <i>${list.length}</i></span><button class="link" type="button" data-act="rcp" data-recipe="${esc(name ?? "")}" aria-label="Add items to ${esc(name ?? "Common")}">Add here</button></h3><ul>${
+      list.length ? list.map(([id, i]) => row(id, i, true)).join("") : `<li class="empty">Drag items here</li>`
+    }</ul></section>`;
+  return [
+    ...[...groups.entries()].filter(([, l]) => l.length).map(([k, l]) => part(names.get(k) ?? k, l)),
+    part(null, other),
+  ].join("");
+}
+
 function render() {
+  if (drag) {
+    stale = true;
+    return;
+  }
   const all = [...items.entries()];
   const todo = all.filter(([, i]) => !i.bought).sort((a, b) => a[1].createdAt - b[1].createdAt);
   const done = all.filter(([, i]) => i.bought).sort((a, b) => (b[1].boughtAt ?? 0) - (a[1].boughtAt ?? 0));
@@ -360,8 +422,8 @@ function render() {
   const focusId = active?.closest<HTMLElement>("li[data-id]")?.dataset.id;
   const focusAct = active?.dataset.act;
   $("todo").innerHTML = todo.length
-    ? todo.map(([id, i]) => row(id, i)).join("")
-    : `<li class="empty">${ready ? "All done. Add something below." : "Loading…"}</li>`;
+    ? group(todo)
+    : `<p class="empty">${ready ? "All done. Add something below." : "Loading…"}</p>`;
   $("done").innerHTML = done.map(([id, i]) => row(id, i)).join("");
   $("trips").innerHTML = tl.map(([id, t]) => tripRow(id, t)).join("");
   $("left").textContent = plural(todo.length, "item");
@@ -406,17 +468,26 @@ function preview() {
     return;
   }
   const p = parseItem(v);
+  const to = current ? ` to <b>${esc(current)}</b>` : "";
   $("preview").innerHTML = p.found
-    ? `Adds <b>${esc(amount(p))}</b> of <b>${esc(cap(p.name))}</b>`
-    : `Adds <b>${esc(cap(p.name))}</b>, then asks how much`;
+    ? `Adds <b>${esc(amount(p))}</b> of <b>${esc(cap(p.name))}</b>${to}`
+    : `Adds <b>${esc(cap(p.name))}</b>${to}, then asks how much`;
 }
-preview();
+setRecipe(current);
 input("aName").oninput = preview;
 const addItem = (name: string, qty: number, unit: Unit) =>
   send({
     kind: "set",
     path: `items/${newId("i")}`,
-    data: { name: cap(name), qty, unit, bought: false, createdAt: Date.now(), addedBy: me?.id ?? null },
+    data: {
+      name: cap(name),
+      qty,
+      unit,
+      bought: false,
+      createdAt: Date.now(),
+      addedBy: me?.id ?? null,
+      ...(current ? { recipe: current } : {}),
+    },
   });
 const cleared = () => {
   input("aName").value = "";
@@ -450,6 +521,110 @@ $("qForm").onsubmit = async (e) => {
   if (await addItem(pending, num(input("qQty").value) || 1, unit)) cleared();
 };
 
+/* ———— dragging an item to another recipe (pointer events, so it works by touch too) ———— */
+
+let drag: { id: string; li: HTMLElement; ghost: HTMLElement; dy: number; over: HTMLElement | null } | null = null;
+let stale = false;
+let scrollTimer: ReturnType<typeof setInterval> | undefined;
+let lastY = 0;
+
+function dragOver(y: number) {
+  if (!drag) return;
+  lastY = y;
+  drag.ghost.style.transform = `translateY(${y - drag.dy}px)`;
+  const el = document.elementFromPoint(innerWidth / 2, y);
+  const sec = el?.closest<HTMLElement>("section.grp") ?? null;
+  if (sec !== drag.over) {
+    drag.over?.classList.remove("drop");
+    sec?.classList.add("drop");
+    drag.over = sec;
+  }
+}
+$("todo").addEventListener("pointerdown", (e) => {
+  const grip = (e.target as HTMLElement).closest<HTMLElement>(".grip");
+  const li = grip?.closest<HTMLElement>("li[data-id]");
+  if (!grip || !li || drag || e.button !== 0) return;
+  e.preventDefault();
+  const box = li.getBoundingClientRect();
+  const ghost = li.cloneNode(true) as HTMLElement;
+  ghost.classList.add("ghostrow");
+  ghost.style.cssText = `top:0;left:${box.left}px;width:${box.width}px`;
+  document.body.append(ghost);
+  li.classList.add("dragging");
+  drag = { id: li.dataset.id ?? "", li, ghost, dy: e.clientY - box.top, over: null };
+  grip.setPointerCapture(e.pointerId);
+  dragOver(e.clientY);
+  // Near the top or bottom edge, the page scrolls so a long list can be crossed.
+  scrollTimer = setInterval(() => {
+    const edge = 72;
+    const bottom = innerHeight - $("bar").offsetHeight;
+    const step = lastY < edge ? -12 : lastY > bottom - edge ? 12 : 0;
+    if (step) {
+      scrollBy(0, step);
+      dragOver(lastY);
+    }
+  }, 16);
+});
+$("todo").addEventListener("pointermove", (e) => {
+  if (drag) dragOver(e.clientY);
+});
+async function endDrag(drop: boolean) {
+  if (!drag) return;
+  const { id, li, ghost, over } = drag;
+  clearInterval(scrollTimer);
+  ghost.remove();
+  li.classList.remove("dragging");
+  over?.classList.remove("drop");
+  drag = null;
+  const it = items.get(id);
+  const to = over?.dataset.recipe || null;
+  if (stale || !drop || !it || !over || (it.recipe ?? null) === to) {
+    stale = false;
+    render();
+  }
+  if (drop && it && over && (it.recipe ?? null) !== to) {
+    const { recipe: _, ...rest } = it;
+    baseItems.set(id, to ? { ...rest, recipe: to } : rest); // shown at once; the next poll confirms it
+    refresh();
+    await send({ kind: "update", path: `items/${id}`, data: { recipe: to } });
+    toast(`Moved ${it.name} to ${to ?? "Common"}`, () =>
+      send({ kind: "update", path: `items/${id}`, data: { recipe: it.recipe ?? null } }),
+    );
+  }
+}
+$("todo").addEventListener("pointerup", () => void endDrag(true));
+$("todo").addEventListener("pointercancel", () => void endDrag(false));
+
+/* ———— choosing the recipe to add to ———— */
+
+$("rBtn").onclick = () => {
+  const list = recipeNames();
+  if (current && !list.some((r) => r.toLowerCase() === current?.toLowerCase())) list.push(current);
+  $("rList").innerHTML = [...list, ""]
+    .map(
+      (r) =>
+        `<button type="button" class="ghost${(r || null) === current ? " on" : ""}" data-pick="${esc(r)}">${esc(r || "Common")}</button>`,
+    )
+    .join("");
+  input("rNew").value = "";
+  dialog("rDlg").showModal();
+};
+$("rList").onclick = (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>("[data-pick]");
+  if (!b) return;
+  setRecipe(b.dataset.pick || null);
+  dialog("rDlg").close();
+  input("aName").focus();
+};
+$("rForm").onsubmit = (e) => {
+  e.preventDefault();
+  const r = pickRecipe(input("rNew").value);
+  if (!r) return input("rNew").focus();
+  setRecipe(r);
+  dialog("rDlg").close();
+  input("aName").focus();
+};
+
 /* ———— editing an item ———— */
 
 let editing = "";
@@ -460,6 +635,10 @@ function openEdit(id: string) {
   input("eName").value = it.name;
   input("eQty").value = String(it.qty);
   $<HTMLSelectElement>("eUnit").value = it.unit;
+  input("eRecipe").value = it.recipe ?? "";
+  $("recipes").innerHTML = recipeNames()
+    .map((r) => `<option value="${esc(r)}"></option>`)
+    .join("");
   dialog("eDlg").showModal();
 }
 $("eForm").onsubmit = async (e) => {
@@ -471,7 +650,12 @@ $("eForm").onsubmit = async (e) => {
   await send({
     kind: "update",
     path: `items/${id}`,
-    data: { name, qty: num(input("eQty").value) || 1, unit: $<HTMLSelectElement>("eUnit").value },
+    data: {
+      name,
+      qty: num(input("eQty").value) || 1,
+      unit: $<HTMLSelectElement>("eUnit").value,
+      recipe: pickRecipe(input("eRecipe").value),
+    },
   });
 };
 $("eDel").onclick = async () => {
@@ -491,6 +675,10 @@ document.addEventListener("click", (e) => {
   if (!el) return;
   const li = el.closest<HTMLElement>("li");
   if (el.dataset.act === "trip") return openTrip(li?.dataset.trip ?? "");
+  if (el.dataset.act === "rcp") {
+    setRecipe(el.dataset.recipe || null);
+    return input("aName").focus();
+  }
   const id = li?.dataset.id ?? "";
   const it = items.get(id);
   if (!it) return;

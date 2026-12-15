@@ -175,6 +175,7 @@ export function cleanItem(d: Record<string, unknown>) {
   const name = typeof d.name === "string" ? d.name.trim().slice(0, 80) : "";
   if (!name || !isNum(d.qty, 0, MAX_QTY) || d.qty === 0 || !isUnit(d.unit) || typeof d.bought !== "boolean")
     return null;
+  const recipe = cleanRecipe(d.recipe);
   return {
     name,
     qty: d.qty,
@@ -184,8 +185,13 @@ export function cleanItem(d: Record<string, unknown>) {
     addedBy: optStr(d.addedBy, 40),
     boughtAt: d.bought ? optNum(d.boughtAt, 0, MAX_TS) : null,
     boughtBy: d.bought ? optStr(d.boughtBy, 40) : null,
+    ...(recipe ? { recipe } : {}),
   };
 }
+
+/** A recipe is a group label on items: trimmed, spaces collapsed, at most 40 characters. No label is no recipe. */
+export const cleanRecipe = (v: unknown) =>
+  typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 40) || null : null;
 
 /** The fields a checkout trip may hold, or null when it cannot be one. */
 export function cleanTrip(d: Record<string, unknown>) {

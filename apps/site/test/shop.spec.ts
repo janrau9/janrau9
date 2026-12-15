@@ -108,6 +108,22 @@ test.describe("the list's API", () => {
     ).toBe(true);
   });
 
+  test("a recipe is kept tidy, and an empty one means Common", async ({ request }) => {
+    await loggedIn(request);
+    const post = (kind: string, data: unknown) =>
+      request.post("/shop/api/ops", { data: { kind, path: "items/r1", data } });
+    const item = { name: "Soy sauce", qty: 1, unit: "bottle", bought: false, createdAt: 1 };
+    expect((await post("set", { ...item, recipe: "  Chicken   adobo " })).ok()).toBe(true);
+    const find = async () =>
+      (await (await request.get("/shop/api/state")).json()).items.find((i: { id: string }) => i.id === "r1");
+    expect((await find()).recipe).toBe("Chicken adobo");
+    expect((await post("update", { recipe: null })).ok()).toBe(true);
+    expect(await find()).not.toHaveProperty("recipe");
+    expect((await post("update", { recipe: "x".repeat(60) })).ok()).toBe(true);
+    expect((await find()).recipe).toHaveLength(40);
+    expect((await request.post("/shop/api/ops", { data: { kind: "delete", path: "items/r1" } })).ok()).toBe(true);
+  });
+
   test("refuses bad changes", async ({ request }) => {
     await loggedIn(request);
     const post = (data: unknown) => request.post("/shop/api/ops", { data });
@@ -195,6 +211,83 @@ test.describe("the page", () => {
     await expect(page.locator("#sub")).toContainText("Spent ₱458.50 over 1 trip");
 
     // Nothing widens a phone screen.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    expect(errors).toEqual([]);
+  });
+
+  test("group items by recipe, and drag one to another group", async ({ page }) => {
+    await page.route("**/*", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, headers: { ...response.headers(), "content-security-policy": CSP ?? "" } });
+    });
+    const errors: string[] = [];
+    page.on(
+      "console",
+      (m) => m.type() === "error" && !m.text().includes("Failed to load resource") && errors.push(m.text()),
+    );
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.setExtraHTTPHeaders(from());
+    await page.goto("/shop");
+    await page.fill("#code", CODE);
+    await page.click("#codeBtn");
+    await expect(page.locator("#meName")).toHaveText("Logged in as Test Mama");
+    await expect(page.locator("#rBtn")).toHaveText("Adding to Common");
+    // Start from an empty list: the test before leaves an item behind.
+    for (const { id } of (await (await page.request.get("/shop/api/state")).json()).items)
+      await page.request.post("/shop/api/ops", { data: { kind: "delete", path: `items/${id}` } });
+    await expect(page.locator("#todo")).toContainText("All done");
+
+    // No recipes yet: one plain list.
+    await page.fill("#aName", "6 eggs");
+    await page.press("#aName", "Enter");
+    await expect(page.locator("#todo li", { hasText: "Eggs" })).toBeVisible();
+    await expect(page.locator("#todo .grp")).toHaveCount(0);
+
+    // Pick a new recipe once; what is added next goes into it.
+    await page.click("#rBtn");
+    await page.fill("#rNew", "adobo");
+    await page.press("#rNew", "Enter");
+    await expect(page.locator("#rBtn")).toHaveText("Adding to Adobo");
+    await page.fill("#aName", "1kg chicken");
+    await expect(page.locator("#preview")).toHaveText("Adds 1 kg of Chicken to Adobo");
+    await page.press("#aName", "Enter");
+    await page.fill("#aName", "2 bottles soy sauce");
+    await page.press("#aName", "Enter");
+    const adobo = page.locator('.grp[data-recipe="Adobo"]');
+    const common = page.locator('.grp[data-recipe=""]');
+    await expect(adobo.locator("li")).toHaveCount(2);
+    await expect(common.locator("li")).toHaveCount(1);
+    await expect(common).toContainText("Eggs");
+
+    // Typing the same recipe in other letters joins it, not a second "adobo".
+    await page.click("#rBtn");
+    await page.fill("#rNew", "ADOBO");
+    await page.press("#rNew", "Enter");
+    await expect(page.locator("#rBtn")).toHaveText("Adding to Adobo");
+
+    // Drag eggs from Common into Adobo.
+    const grip = common.locator("li", { hasText: "Eggs" }).locator(".grip");
+    const from_ = await grip.boundingBox();
+    const to = await adobo.locator("h3").boundingBox();
+    if (!from_ || !to) throw new Error("no boxes");
+    await page.mouse.move(from_.x + from_.width / 2, from_.y + from_.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(from_.x, to.y + to.height / 2, { steps: 8 });
+    await expect(adobo).toHaveClass(/drop/);
+    await page.mouse.up();
+    await expect(adobo.locator("li")).toHaveCount(3);
+    await expect(common.locator("li.empty")).toHaveText("Drag items here");
+    await expect(page.locator("#toastT")).toHaveText("Moved Eggs to Adobo");
+    const saved = await (await page.request.get("/shop/api/state")).json();
+    expect(saved.items.find((i: { name: string }) => i.name === "Eggs")?.recipe).toBe("Adobo");
+
+    // The edit sheet moves it back: an empty recipe is Common.
+    await adobo.locator("li", { hasText: "Eggs" }).locator(".pen").click();
+    await expect(page.locator("#eRecipe")).toHaveValue("Adobo");
+    await page.fill("#eRecipe", "");
+    await page.click("#eForm .btn");
+    await expect(common.locator("li", { hasText: "Eggs" })).toBeVisible();
+
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     expect(errors).toEqual([]);
   });
