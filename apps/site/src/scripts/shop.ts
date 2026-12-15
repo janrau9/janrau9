@@ -415,8 +415,8 @@ function setRecipe(r: string | null) {
     if (r) localStorage.setItem(R_KEY, r);
     else localStorage.removeItem(R_KEY);
   } catch {}
-  $("rName").textContent = r ?? "Common";
-  $("rBtn").setAttribute("aria-label", `Recipe: ${r ?? "Common"}. Change`);
+  input("aName").placeholder = `Add to ${r ?? "Common"}`;
+  $("rBtn").setAttribute("aria-label", `Choose recipe (now ${r ?? "Common"})`);
   $("rBtn").classList.toggle("on", !!r);
   preview();
   if (ready) render(); // moves "Adding here" to the chosen group

@@ -240,7 +240,7 @@ test.describe("the page", () => {
     await page.fill("#code", CODE);
     await page.click("#codeBtn");
     await expect(page.locator("#meName")).toHaveText("Logged in as Test Mama");
-    await expect(page.locator("#rName")).toHaveText("Common");
+    await expect(page.locator("#aName")).toHaveAttribute("placeholder", "Add to Common");
     await expect(page.locator("#preview")).toBeHidden(); // nothing typed, nothing said
     // Start from an empty list: the test before leaves an item behind.
     for (const { id } of (await (await page.request.get("/shop/api/state")).json()).items)
@@ -257,7 +257,7 @@ test.describe("the page", () => {
     await page.click("#rBtn");
     await page.fill("#rNew", "adobo");
     await page.press("#rNew", "Enter");
-    await expect(page.locator("#rName")).toHaveText("Adobo");
+    await expect(page.locator("#aName")).toHaveAttribute("placeholder", "Add to Adobo");
     await page.fill("#aName", "1kg chicken");
     await expect(page.locator("#preview")).toHaveText("Adds 1 kg of Chicken to Adobo");
     await page.press("#aName", "Enter");
@@ -273,15 +273,15 @@ test.describe("the page", () => {
     await page.click("#rBtn");
     await page.fill("#rNew", "ADOBO");
     await page.press("#rNew", "Enter");
-    await expect(page.locator("#rName")).toHaveText("Adobo");
+    await expect(page.locator("#aName")).toHaveAttribute("placeholder", "Add to Adobo");
 
     // A group's "Add here" is the way to switch; the chosen group says so.
     await expect(adobo.locator(".here")).toHaveText("Adding here");
     await common.locator('[data-act="rcp"]').click();
-    await expect(page.locator("#rName")).toHaveText("Common");
+    await expect(page.locator("#aName")).toHaveAttribute("placeholder", "Add to Common");
     await expect(common.locator(".here")).toHaveText("Adding here");
     await adobo.locator('[data-act="rcp"]').click();
-    await expect(page.locator("#rName")).toHaveText("Adobo");
+    await expect(page.locator("#aName")).toHaveAttribute("placeholder", "Add to Adobo");
 
     // Drag eggs from Common into Adobo.
     const grip = common.locator("li", { hasText: "Eggs" }).locator(".grip");
