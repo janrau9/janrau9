@@ -415,7 +415,9 @@ function setRecipe(r: string | null) {
     if (r) localStorage.setItem(R_KEY, r);
     else localStorage.removeItem(R_KEY);
   } catch {}
-  input("aName").placeholder = r ? `Add to ${r}` : "Add an item";
+  $("rName").textContent = r ?? "Common";
+  $("rBtn").setAttribute("aria-label", `Recipe: ${r ?? "Common"}. Change`);
+  $("rBtn").classList.toggle("on", !!r);
   preview();
   if (ready) render(); // moves "Adding here" to the chosen group
 }
@@ -718,7 +720,7 @@ function openPicker(title: string) {
   input("rNew").value = "";
   dialog("rDlg").showModal();
 }
-$("newRecipe").onclick = () => openPicker("Add items to");
+$("rBtn").onclick = () => openPicker("Add items to");
 function chosen(r: string | null) {
   dialog("rDlg").close();
   if (sorting) return void sortInto(r);

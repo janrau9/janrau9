@@ -50,7 +50,7 @@ import "../styles/tokens.css";
       <p class="status" id="status" role="status"></p>
 
       <div id="dupes"></div>
-      <p class="tools"><button class="link" type="button" id="checkout" hidden>Checkout</button><span class="right"><button class="link" type="button" id="newRecipe">New recipe</button><button class="link" type="button" id="sortBtn" hidden>Sort into recipes</button></span></p>
+      <p class="tools"><button class="link" type="button" id="checkout" hidden>Checkout</button><button class="link" type="button" id="sortBtn" hidden>Sort into recipes</button></p>
       <div id="todo"></div>
       <h2 id="tripH" hidden>Trips</h2>
       <ul id="trips"></ul>
@@ -62,6 +62,7 @@ import "../styles/tokens.css";
     <div class="bar" id="bar" hidden>
       <form id="add" autocomplete="off">
         <div id="preview" aria-live="polite"></div>
+        <button class="pick" type="button" id="rBtn" aria-label="Recipe: Common. Change"><span id="rName">Common</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
         <input id="aName" maxlength="80" placeholder="Add an item" aria-label="Item, with an amount if you like" enterkeyhint="done" autocapitalize="sentences" />
         <button class="btn" type="submit">Add</button>
       </form>
@@ -392,7 +393,7 @@ import "../styles/tokens.css";
     max-width: 640px;
     margin: 0 auto;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 4px 8px;
   }
   #preview {
@@ -562,12 +563,37 @@ import "../styles/tokens.css";
     justify-content: space-between;
     gap: 0 12px;
   }
-  .tools .right {
+  .tools #sortBtn {
     margin-left: auto;
+  }
+  .pick {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0 16px;
+    align-items: center;
+    gap: 2px;
+    max-width: 30vw;
+    height: 48px;
+    padding: 0 6px 0 12px;
+    border-radius: 12px;
+    border: 1px solid var(--line-strong);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .pick span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pick svg {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    color: var(--text-2);
+  }
+  .pick.on {
+    border-color: var(--seal);
+    color: var(--seal);
   }
   .here {
     font-size: 14px;
@@ -635,6 +661,14 @@ import "../styles/tokens.css";
     border-radius: 12px;
     padding: 0 8px;
     box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+  }
+  @media (max-width: 359px) {
+    .bar .btn {
+      padding: 0 12px;
+    }
+    .pick {
+      padding: 0 4px 0 10px;
+    }
   }
   @media (min-width: 700px) {
     main {
