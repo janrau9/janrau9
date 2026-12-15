@@ -415,9 +415,9 @@ function setRecipe(r: string | null) {
     if (r) localStorage.setItem(R_KEY, r);
     else localStorage.removeItem(R_KEY);
   } catch {}
-  $("rBtn").innerHTML = `Adding to <b>${esc(r ?? "Common")}</b>`;
-  $("rBtn").classList.toggle("on", !!r);
+  input("aName").placeholder = r ? `Add to ${r}` : "Add an item";
   preview();
+  if (ready) render(); // moves "Adding here" to the chosen group
 }
 
 /**
@@ -443,9 +443,11 @@ function group(all: [string, Item][]) {
     const count = !list.length ? "" : left ? `${left} left` : "all ticked";
     // Only an item's own place has the drag handle; a shared item is dragged from Common.
     const rows = list.map(([id, i]) => row(id, i, !name || home(i) !== null, also(i, label))).join("");
-    return `<section class="grp" data-recipe="${esc(name ?? "")}"><h3><span>${esc(label)} <i>${count}</i></span><button class="link" type="button" data-act="rcp" data-recipe="${esc(name ?? "")}" aria-label="Add items to ${esc(label)}">Add here</button></h3><ul>${
-      rows || `<li class="empty">Drag items here</li>`
-    }</ul></section>`;
+    return `<section class="grp" data-recipe="${esc(name ?? "")}"><h3><span>${esc(label)} <i>${count}</i></span>${
+      (name ? key(name) : null) === (current ? key(current) : null)
+        ? `<span class="here">Adding here</span>`
+        : `<button class="link" type="button" data-act="rcp" data-recipe="${esc(name ?? "")}" aria-label="Add items to ${esc(label)}">Add here</button>`
+    }</h3><ul>${rows || `<li class="empty">Drag items here</li>`}</ul></section>`;
   };
   return [
     part(
@@ -540,11 +542,11 @@ $("toastB").onclick = async () => {
 
 /* ———— adding: "2 kg rice" goes straight in; "rice" asks how much ———— */
 
-const HINT = "Try “2 kg rice” or “eggs x6”";
+/** Says what the typed text will add; empty while nothing is typed. */
 function preview() {
   const v = input("aName").value;
   if (!v.trim()) {
-    $("preview").textContent = HINT;
+    $("preview").textContent = "";
     return;
   }
   const p = parseItem(v);
@@ -716,7 +718,7 @@ function openPicker(title: string) {
   input("rNew").value = "";
   dialog("rDlg").showModal();
 }
-$("rBtn").onclick = () => openPicker("Add items to");
+$("newRecipe").onclick = () => openPicker("Add items to");
 function chosen(r: string | null) {
   dialog("rDlg").close();
   if (sorting) return void sortInto(r);

@@ -240,7 +240,8 @@ test.describe("the page", () => {
     await page.fill("#code", CODE);
     await page.click("#codeBtn");
     await expect(page.locator("#meName")).toHaveText("Logged in as Test Mama");
-    await expect(page.locator("#rBtn")).toHaveText("Adding to Common");
+    await expect(page.locator("#aName")).toHaveAttribute("placeholder", "Add an item");
+    await expect(page.locator("#preview")).toBeHidden(); // nothing typed, nothing said
     // Start from an empty list: the test before leaves an item behind.
     for (const { id } of (await (await page.request.get("/shop/api/state")).json()).items)
       await page.request.post("/shop/api/ops", { data: { kind: "delete", path: `items/${id}` } });
@@ -253,10 +254,10 @@ test.describe("the page", () => {
     await expect(page.locator("#todo .grp")).toHaveCount(0);
 
     // Pick a new recipe once; what is added next goes into it.
-    await page.click("#rBtn");
+    await page.click("#newRecipe");
     await page.fill("#rNew", "adobo");
     await page.press("#rNew", "Enter");
-    await expect(page.locator("#rBtn")).toHaveText("Adding to Adobo");
+    await expect(page.locator("#aName")).toHaveAttribute("placeholder", "Add to Adobo");
     await page.fill("#aName", "1kg chicken");
     await expect(page.locator("#preview")).toHaveText("Adds 1 kg of Chicken to Adobo");
     await page.press("#aName", "Enter");
@@ -269,10 +270,18 @@ test.describe("the page", () => {
     await expect(common).toContainText("Eggs");
 
     // Typing the same recipe in other letters joins it, not a second "adobo".
-    await page.click("#rBtn");
+    await page.click("#newRecipe");
     await page.fill("#rNew", "ADOBO");
     await page.press("#rNew", "Enter");
-    await expect(page.locator("#rBtn")).toHaveText("Adding to Adobo");
+    await expect(page.locator("#aName")).toHaveAttribute("placeholder", "Add to Adobo");
+
+    // A group's "Add here" is the way to switch; the chosen group says so.
+    await expect(adobo.locator(".here")).toHaveText("Adding here");
+    await common.locator('[data-act="rcp"]').click();
+    await expect(page.locator("#aName")).toHaveAttribute("placeholder", "Add an item");
+    await expect(common.locator(".here")).toHaveText("Adding here");
+    await adobo.locator('[data-act="rcp"]').click();
+    await expect(page.locator("#aName")).toHaveAttribute("placeholder", "Add to Adobo");
 
     // Drag eggs from Common into Adobo.
     const grip = common.locator("li", { hasText: "Eggs" }).locator(".grip");
@@ -298,7 +307,7 @@ test.describe("the page", () => {
     await expect(common.locator("li", { hasText: "Eggs" })).toBeVisible();
 
     // A shared ingredient: the same item for a second recipe adds up into one row, in Common.
-    await page.click("#rBtn");
+    await page.click("#newRecipe");
     await page.fill("#rNew", "Sinigang");
     await page.press("#rNew", "Enter");
     await page.fill("#aName", "2 bottles soy sauce");
