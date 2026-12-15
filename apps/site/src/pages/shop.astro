@@ -49,6 +49,7 @@ import "../styles/tokens.css";
       </header>
       <p class="status" id="status" role="status"></p>
 
+      <div id="dupes"></div>
       <p class="tools"><button class="link" type="button" id="checkout" hidden>Checkout</button><button class="link" type="button" id="sortBtn" hidden>Sort into recipes</button></p>
       <div id="todo"></div>
       <h2 id="tripH" hidden>Trips</h2>
@@ -561,6 +562,18 @@ import "../styles/tokens.css";
     background: var(--surface);
     outline: 2px dashed var(--seal);
     outline-offset: 2px;
+  }
+  .dupe {
+    margin: 0 0 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 12px;
+    background: var(--surface);
+    font-size: 15px;
+  }
+  .dupe .link {
+    height: 36px;
+    padding: 0;
   }
   .tools {
     margin: 0;

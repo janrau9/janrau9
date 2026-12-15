@@ -459,6 +459,33 @@ function group(all: [string, Item][]) {
   ].join("");
 }
 
+/**
+ * Items on the list more than once: same name and unit, not yet bought. Adding merges them,
+ * but rows logged before that, or sorted apart later, wait for a one-tap merge.
+ */
+function dupes(all: [string, Item][]) {
+  const sets = new Map<string, [string, Item][]>();
+  for (const e of all)
+    if (!e[1].bought) {
+      const k = `${key(e[1].name)}|${e[1].unit}`;
+      sets.set(k, [...(sets.get(k) ?? []), e]);
+    }
+  return [...sets.values()].filter((l) => l.length > 1);
+}
+const mergedQty = (list: [string, Item][]) =>
+  Math.min(
+    MAX_QTY,
+    list.reduce((n, [, i]) => n + i.qty, 0),
+  );
+function dupeLine(list: [string, Item][], n: number) {
+  const [, first] = list[0] ?? [];
+  if (!first) return "";
+  const parts = list.map(([, i]) => `${recs(i).join(", ") || "Common"} ${amount(i)}`).join(", ");
+  const total = amount({ qty: mergedQty(list), unit: first.unit });
+  return `<p class="dupe">${esc(first.name)} is listed ${list.length === 2 ? "twice" : `${list.length} times`}: ${esc(parts)}. <button class="link" type="button" data-merge="${n}">Merge into ${esc(total)}</button></p>`;
+}
+let shownDupes: [string, Item][][] = [];
+
 function render() {
   if (drag) {
     stale = true;
@@ -472,6 +499,8 @@ function render() {
   const active = document.activeElement as HTMLElement | null;
   const focusId = active?.closest<HTMLElement>("li[data-id]")?.dataset.id;
   const focusAct = active?.dataset.act;
+  shownDupes = sorting ? [] : dupes(all);
+  $("dupes").innerHTML = shownDupes.map(dupeLine).join("");
   $("todo").innerHTML = all.length
     ? group(all)
     : `<p class="empty">${ready ? "All done. Add something below." : "Loading…"}</p>`;
@@ -703,6 +732,30 @@ $("rForm").onsubmit = (e) => {
   const r = pickRecipe(input("rNew").value);
   if (!r) return input("rNew").focus();
   chosen(r);
+};
+
+/* ———— merging an item listed twice into one, kept by the oldest row ———— */
+
+$("dupes").onclick = async (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>("[data-merge]");
+  const list = shownDupes[Number(b?.dataset.merge)];
+  const [keep, ...rest] = list ?? [];
+  if (!keep || !rest.length) return;
+  const [keepId, kept] = keep;
+  const after = {
+    qty: mergedQty([keep, ...rest]),
+    recipes: rest.reduce((l, [, i]) => recs(i).reduce(withRecipe, l), recs(kept)),
+  };
+  patchLocal(keepId, after);
+  for (const [id] of rest) baseItems.delete(id);
+  refresh();
+  await send({ kind: "update", path: `items/${keepId}`, data: after });
+  for (const [id] of rest) await send({ kind: "delete", path: `items/${id}` });
+  toast(`${kept.name}: one item, ${amount({ qty: after.qty, unit: kept.unit })}`, async () => {
+    patchLocal(keepId, { qty: kept.qty, recipes: recs(kept) });
+    await send({ kind: "update", path: `items/${keepId}`, data: { qty: kept.qty, recipes: recs(kept) } });
+    for (const [id, i] of rest) await send({ kind: "set", path: `items/${id}`, data: { ...i } });
+  });
 };
 
 /* ———— sort mode: pick items from the list, then add them to a recipe in one go ———— */

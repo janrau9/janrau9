@@ -344,6 +344,27 @@ test.describe("the page", () => {
     for (const li of await shared.all()) await expect(li).not.toHaveClass(/done/);
     await expect(page.locator("#checkout")).toBeHidden();
 
+    // Rows logged apart before merging existed (the calamansi on the live list): one tap joins them.
+    const c = { name: "Calamansi", unit: "kg", bought: false, addedBy: "mtest" };
+    const put = (id: string, data: unknown) =>
+      page.request.post("/shop/api/ops", { data: { kind: "set", path: `items/${id}`, data } });
+    await put("cal1", { ...c, qty: 2, createdAt: Date.now(), recipes: ["Dinawis"] });
+    await put("cal2", { ...c, qty: 1, createdAt: Date.now() + 1, recipes: ["Dinakdakan"] });
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(page.locator("#dupes")).toHaveText(
+      "Calamansi is listed twice: Dinawis 2 kg, Dinakdakan 1 kg. Merge into 3 kg",
+    );
+    await page.click("#dupes [data-merge]");
+    await expect(page.locator("#dupes")).toBeEmpty();
+    await expect(common.locator("li", { hasText: "Calamansi" })).toContainText("3 kg · Dinawis, Dinakdakan");
+    await expect(page.locator('.grp[data-recipe="Dinawis"] li', { hasText: "Calamansi" })).toContainText("3 kg");
+    // The page shows it at once; the server gets the update, then the delete.
+    const calamansi = async () =>
+      (await (await page.request.get("/shop/api/state")).json()).items
+        .filter((i: { name: string }) => i.name === "Calamansi")
+        .map((i: { qty: number; recipes: string[] }) => ({ qty: i.qty, recipes: i.recipes }));
+    await expect.poll(calamansi).toEqual([{ qty: 3, recipes: ["Dinawis", "Dinakdakan"] }]);
+
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     expect(errors).toEqual([]);
   });
