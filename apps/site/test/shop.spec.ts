@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { type APIRequestContext, expect, type Route, test } from "@playwright/test";
+import { type APIRequestContext, expect, type Page, type Route, test } from "@playwright/test";
 import { parseItem } from "../src/lib/shop-parse";
 
 // The family shopping list at /shop. scripts/seed-local.mjs adds 'Test Mama' with code 424242
@@ -150,6 +150,10 @@ test.describe("the list's API", () => {
   });
 });
 
+/** Changes this phone has not yet saved to the server. */
+const waitingOn = (page: Page) =>
+  page.evaluate(() => (JSON.parse(localStorage.getItem("shop-queue-v1") ?? "[]") as unknown[]).length);
+
 test.describe("the page", () => {
   // astro preview ignores public/_headers, so apply the production CSP here (as csp.spec.ts does).
   const CSP = readFileSync(new URL("../public/_headers", import.meta.url), "utf8").match(
@@ -195,6 +199,25 @@ test.describe("the page", () => {
     await page.click("#qBtn");
     await expect(page.locator("li", { hasText: "Coke Zero" })).toContainText("2 bottles");
 
+    // A tick shows at once, before the server has answered; untick the same way.
+    const slow = async (route: Route) => {
+      await new Promise((r) => setTimeout(r, 1500));
+      await route.continue();
+    };
+    await page.route("**/shop/api/ops", slow);
+    const coke = page.locator("li", { hasText: "Coke Zero" });
+    await coke.locator(".row").click();
+    await expect(coke).toHaveClass(/done/, { timeout: 400 });
+    await coke.locator(".row").click();
+    await expect(coke).not.toHaveClass(/done/, { timeout: 400 });
+    await page.unroute("**/shop/api/ops", slow);
+    // Both changes reach the server in order, and the waiting queue on this phone empties.
+    await expect.poll(() => waitingOn(page), { timeout: 10_000 }).toBe(0);
+    const server = await (await page.request.get("/shop/api/state")).json();
+    expect(server.items.find((i: { name: string }) => i.name === "Coke Zero")?.bought).toBe(false);
+    await expect(coke).not.toHaveClass(/done/);
+    await expect(page.locator("#status")).toBeEmpty();
+
     // Signal lost in the store: the tick shows at once and waits. (Requests here pass through
     // route.fetch for the CSP, which setOffline does not reach, so the network is cut by route.)
     const noSignal = (route: Route) => route.abort("internetdisconnected");
@@ -222,6 +245,8 @@ test.describe("the page", () => {
     // Nothing widens a phone screen.
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     expect(errors).toEqual([]);
+    // Changes save behind the screen: let the last ones reach the server before the next test.
+    await expect.poll(() => waitingOn(page), { timeout: 10_000 }).toBe(0);
   });
 
   test("group items by recipe, and drag one to another group", async ({ page }) => {
@@ -376,5 +401,7 @@ test.describe("the page", () => {
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     expect(errors).toEqual([]);
+    // Changes save behind the screen: let the last ones reach the server before the next test.
+    await expect.poll(() => waitingOn(page), { timeout: 10_000 }).toBe(0);
   });
 });

@@ -173,7 +173,8 @@ function overlay<T>(base: Map<string, T>, col: string): Map<string, T> {
 function refresh() {
   items = overlay(baseItems, "items");
   trips = overlay(baseTrips, "trips");
-  if (queue.length) status(`No signal. ${plural(queue.length, "change")} waiting, saved when you're back online.`);
+  if (queue.length && stuck)
+    status(`No signal. ${plural(queue.length, "change")} waiting, saved when you're back online.`);
   else if ($("status").textContent?.startsWith("No signal")) status("");
   render();
 }
@@ -189,24 +190,23 @@ function fatal(e: unknown): boolean {
   return e.status === 400 || e.status === 409;
 }
 
+/**
+ * Every change goes through the queue: the queue is drawn over the list, so a tap shows at
+ * once, and flush() sends the changes in order behind it. With no signal they wait there.
+ */
 async function send(op: Op): Promise<boolean> {
-  if (!queue.length) {
-    try {
-      await api("/shop/api/ops", op);
-      pollSoon(0);
-      return true;
-    } catch (e) {
-      if (fatal(e)) return false;
-    }
-  }
   queue.push(op);
   saveQ();
   refresh();
-  flushSoon(0);
+  void flush();
   return true;
 }
 
 let flushing = false;
+/** A send has failed for want of signal, so the page says changes are waiting. */
+let stuck = false;
+/** Changes the server has taken; a poll that overlaps one may predate it, and is not used. */
+let acked = 0;
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
 let backoff = 2000;
 const flushSoon = (ms = backoff) => {
@@ -222,16 +222,20 @@ async function flush() {
     } catch (e) {
       if (!fatal(e)) {
         flushing = false;
+        stuck = true;
         backoff = Math.min(backoff * 2, 30000);
         refresh();
         flushSoon();
         return;
       }
+      version = -1; // the change was refused: the next poll fetches the whole list to undo it here
     }
     queue.shift();
+    acked++;
     saveQ();
   }
   flushing = false;
+  stuck = false;
   backoff = 2000;
   refresh();
   pollSoon(0);
@@ -258,7 +262,14 @@ async function poll() {
   if (polling) return;
   polling = true;
   try {
+    const before = acked;
     const s = await api<State>(`/shop/api/state${version >= 0 ? `?v=${version}` : ""}`);
+    if (acked !== before) {
+      // A change was saved while this answer was on its way, so it may not hold it yet.
+      polling = false;
+      pollSoon(0);
+      return;
+    }
     if (!s.same && s.me) {
       applyState(s);
       try {
@@ -938,6 +949,7 @@ try {
     ready = true;
     showApp();
     refresh();
+    if (queue.length) flushSoon(0);
   }
 } catch {}
 void poll();
