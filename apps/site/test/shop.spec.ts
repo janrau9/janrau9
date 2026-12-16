@@ -218,6 +218,33 @@ test.describe("the page", () => {
     await expect(coke).not.toHaveClass(/done/);
     await expect(page.locator("#status")).toBeEmpty();
 
+    // Once saved, the tick stays: it never flips back while the list is fetched again.
+    const slowState = async (route: Route) => {
+      await new Promise((r) => setTimeout(r, 800));
+      await route.continue();
+    };
+    await page.route("**/shop/api/state*", slowState);
+    await page.evaluate(() => {
+      const w = window as unknown as { flips: boolean[]; flipTimer: number };
+      w.flips = [];
+      w.flipTimer = setInterval(() => {
+        const li = [...document.querySelectorAll("#todo li")].find((l) => l.textContent?.includes("Coke Zero"));
+        w.flips.push(!!li?.classList.contains("done"));
+      }, 15) as unknown as number;
+    });
+    await coke.locator(".row").click();
+    await expect.poll(() => waitingOn(page), { timeout: 10_000 }).toBe(0);
+    await page.waitForTimeout(1500); // the poll after the save lands
+    const flips = await page.evaluate(() => {
+      const w = window as unknown as { flips: boolean[]; flipTimer: number };
+      clearInterval(w.flipTimer);
+      return w.flips;
+    });
+    await page.unroute("**/shop/api/state*", slowState);
+    expect(flips.slice(flips.indexOf(true))).not.toContain(false);
+    await coke.locator(".row").click(); // untick again for what follows
+    await expect.poll(() => waitingOn(page), { timeout: 10_000 }).toBe(0);
+
     // Signal lost in the store: the tick shows at once and waits. (Requests here pass through
     // route.fetch for the CSP, which setOffline does not reach, so the network is cut by route.)
     const noSignal = (route: Route) => route.abort("internetdisconnected");

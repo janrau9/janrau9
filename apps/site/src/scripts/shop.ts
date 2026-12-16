@@ -158,15 +158,17 @@ const saveQ = () => {
   } catch {}
 };
 
+/** Applies one change to a copy of the list it belongs to (col: "items" or "trips"). */
+function applyOp<T>(m: Map<string, T>, o: Op, col: string) {
+  const [c, id = ""] = o.path.split("/");
+  if (c !== col) return;
+  if (o.kind === "delete") m.delete(id);
+  else if (o.kind === "set") m.set(id, o.data as T);
+  else if (m.has(id)) m.set(id, { ...m.get(id), ...o.data } as T);
+}
 function overlay<T>(base: Map<string, T>, col: string): Map<string, T> {
   const m = new Map(base);
-  for (const o of queue) {
-    const [c, id = ""] = o.path.split("/");
-    if (c !== col) continue;
-    if (o.kind === "delete") m.delete(id);
-    else if (o.kind === "set") m.set(id, o.data as T);
-    else if (m.has(id)) m.set(id, { ...m.get(id), ...o.data } as T);
-  }
+  for (const o of queue) applyOp(m, o, col);
   return m;
 }
 
@@ -207,6 +209,8 @@ let flushing = false;
 let stuck = false;
 /** Changes the server has taken; a poll that overlaps one may predate it, and is not used. */
 let acked = 0;
+/** The change at the head of the queue was refused, so it is not kept. */
+let fatalSeen = false;
 let flushTimer: ReturnType<typeof setTimeout> | undefined;
 let backoff = 2000;
 const flushSoon = (ms = backoff) => {
@@ -228,9 +232,16 @@ async function flush() {
         flushSoon();
         return;
       }
+      fatalSeen = true;
       version = -1; // the change was refused: the next poll fetches the whole list to undo it here
     }
-    queue.shift();
+    const done = queue.shift();
+    // Taken: keep it in the list now, or the screen would flip back until the next poll lands.
+    if (done && !fatalSeen) {
+      applyOp(baseItems, done, "items");
+      applyOp(baseTrips, done, "trips");
+    }
+    fatalSeen = false;
     acked++;
     saveQ();
   }
@@ -501,6 +512,17 @@ function dupeLine(list: [string, Item][], n: number) {
 }
 let shownDupes: [string, Item][][] = [];
 
+/**
+ * Rewrites a part of the page only when its HTML changed. A poll lands every few seconds;
+ * rebuilding the list each time cut a scroll short on phones and made the page jump.
+ */
+const shownHtml = new Map<string, string>();
+function setHtml(id: string, html: string) {
+  if (shownHtml.get(id) === html) return;
+  shownHtml.set(id, html);
+  $(id).innerHTML = html;
+}
+
 function render() {
   if (drag) {
     stale = true;
@@ -515,11 +537,12 @@ function render() {
   const focusId = active?.closest<HTMLElement>("li[data-id]")?.dataset.id;
   const focusAct = active?.dataset.act;
   shownDupes = sorting ? [] : dupes(all);
-  $("dupes").innerHTML = shownDupes.map(dupeLine).join("");
-  $("todo").innerHTML = all.length
-    ? group(all)
-    : `<p class="empty">${ready ? "All done. Add something below." : "Loading…"}</p>`;
-  $("trips").innerHTML = tl.map(([id, t]) => tripRow(id, t)).join("");
+  setHtml("dupes", shownDupes.map(dupeLine).join(""));
+  setHtml(
+    "todo",
+    all.length ? group(all) : `<p class="empty">${ready ? "All done. Add something below." : "Loading…"}</p>`,
+  );
+  setHtml("trips", tl.map(([id, t]) => tripRow(id, t)).join(""));
   $("left").textContent = plural(left, "item");
   $("sortBtn").hidden = !left && !sorting;
   $("checkout").hidden = !ticked || sorting;
@@ -531,7 +554,9 @@ function render() {
       : "Nothing spent yet";
   $("tripH").hidden = !tl.length;
   if (focusId && focusAct)
-    document.querySelector<HTMLElement>(`li[data-id="${CSS.escape(focusId)}"] [data-act="${focusAct}"]`)?.focus();
+    document
+      .querySelector<HTMLElement>(`li[data-id="${CSS.escape(focusId)}"] [data-act="${focusAct}"]`)
+      ?.focus({ preventScroll: true });
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
