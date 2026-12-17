@@ -1,4 +1,4 @@
-import { isUnit, MAX_QTY } from "./shop-parse";
+import { cleanParts, isUnit, MAX_QTY } from "./shop-parse";
 import type { Db } from "./tailored";
 
 /**
@@ -176,6 +176,7 @@ export function cleanItem(d: Record<string, unknown>) {
   if (!name || !isNum(d.qty, 0, MAX_QTY) || d.qty === 0 || !isUnit(d.unit) || typeof d.bought !== "boolean")
     return null;
   const recipes = cleanRecipes(d);
+  const parts = cleanParts(d.parts, recipes, d.qty);
   return {
     name,
     qty: d.qty,
@@ -186,6 +187,7 @@ export function cleanItem(d: Record<string, unknown>) {
     boughtAt: d.bought ? optNum(d.boughtAt, 0, MAX_TS) : null,
     boughtBy: d.bought ? optStr(d.boughtBy, 40) : null,
     ...(recipes.length ? { recipes } : {}),
+    ...(parts ? { parts } : {}),
   };
 }
 

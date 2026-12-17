@@ -25,6 +25,29 @@ export const isUnit = (u: unknown): u is Unit => typeof u === "string" && u in U
 /** The most a quantity may be; anything larger is a typo. */
 export const MAX_QTY = 9999;
 
+/** How much of a shared item each recipe needs, keyed by the recipe's name. */
+export type Parts = Record<string, number>;
+/**
+ * The split of a shared item between its recipes, or null when there is none to trust: it
+ * needs two recipes or more, one positive amount for each and no other, adding up to qty.
+ * Anything else (a recipe added or removed, the total edited) drops the split, and every
+ * recipe then shows the total.
+ */
+export function cleanParts(parts: unknown, recipes: string[], qty: number): Parts | null {
+  if (recipes.length < 2 || typeof parts !== "object" || parts === null || Array.isArray(parts)) return null;
+  const given = Object.entries(parts as Record<string, unknown>);
+  if (given.length !== recipes.length) return null;
+  const out: Parts = {};
+  let sum = 0;
+  for (const r of recipes) {
+    const v = given.find(([k]) => k.trim().toLowerCase() === r.toLowerCase())?.[1];
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) return null;
+    out[r] = v;
+    sum += v;
+  }
+  return Math.abs(sum - qty) < 1e-6 ? out : null;
+}
+
 export interface Parsed {
   name: string;
   qty: number;

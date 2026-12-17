@@ -4,7 +4,7 @@
  * and is sent, in order, when the signal returns. Everyone else's changes arrive by polling
  * /shop/api/state every few seconds while the page is open.
  */
-import { MAX_QTY, parseItem, UNITS, type Unit } from "../lib/shop-parse";
+import { cleanParts, MAX_QTY, type Parts, parseItem, UNITS, type Unit } from "../lib/shop-parse";
 
 type Item = {
   name: string;
@@ -20,6 +20,8 @@ type Item = {
    * shared ingredient): listed under Common.
    */
   recipes?: string[];
+  /** For a shared item: how much each recipe needs. The total is qty. */
+  parts?: Parts | null;
 };
 type Trip = { amount: number | null; at: number; by: string | null; count: number; items: string[] };
 type Data = Record<string, unknown>;
@@ -108,6 +110,19 @@ const recs = (it: Item) => it.recipes ?? [];
 const home = (it: Item) => (recs(it).length === 1 ? (recs(it)[0] ?? null) : null);
 const key = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
 const withRecipe = (list: string[], r: string) => (list.some((x) => key(x) === key(r)) ? list : [...list, r]);
+/** Each recipe's share of an item, when it is known: one recipe has it all. */
+function shares(it: Item): Parts | null {
+  const r = recs(it);
+  if (r.length === 1 && r[0]) return { [r[0]]: it.qty };
+  return cleanParts(it.parts, r, it.qty);
+}
+/** What one recipe needs of an item: its share, or the whole amount when the split is unknown. */
+const need = (it: Item, r: string) => Object.entries(shares(it) ?? {}).find(([k]) => key(k) === key(r))?.[1] ?? it.qty;
+/** Adds q of an item to recipe r's share. */
+function addShare(p: Parts, r: string, q: number): Parts {
+  const k = Object.keys(p).find((x) => key(x) === key(r)) ?? r;
+  return { ...p, [k]: (p[k] ?? 0) + q };
+}
 /** Shows a change at once; the next poll confirms it. */
 function patchLocal(id: string, patch: Partial<Item>) {
   const it = baseItems.get(id);
@@ -378,9 +393,18 @@ $("logout").onclick = async () => {
 
 /* ———— rendering ———— */
 
-function row(id: string, it: Item, grip = false, note = "") {
-  const bits = [amount(it)];
-  if (recs(it).length > 1) bits.push(recs(it).join(", "));
+function row(id: string, it: Item, grip = false, note = "", qty = it.qty) {
+  // Common shows the total and each recipe's share; a recipe shows its share, then the total.
+  const whole = qty === it.qty;
+  const split = recs(it).length > 1 && whole ? shares(it) : null;
+  const bits = whole ? [amount(it)] : [amount({ qty, unit: it.unit }), `${amount(it)} in all`];
+  if (split)
+    bits.push(
+      Object.entries(split)
+        .map(([r, q]) => `${r} ${qtyF.format(q)}`)
+        .join(", "),
+    );
+  else if (recs(it).length > 1 && whole) bits.push(recs(it).join(", "));
   if (note) bits.push(note);
   if (it.bought && it.boughtBy) bits.push(`by ${who(it.boughtBy)}`);
   else if (!it.bought && it.addedBy && it.addedBy !== me?.id) bits.push(`from ${who(it.addedBy)}`);
@@ -466,7 +490,9 @@ function group(all: [string, Item][]) {
     const left = list.filter(([, i]) => !i.bought).length;
     const count = !list.length ? "" : left ? `${left} left` : "all ticked";
     // Only an item's own place has the drag handle; a shared item is dragged from Common.
-    const rows = list.map(([id, i]) => row(id, i, !name || home(i) !== null, also(i, label))).join("");
+    const rows = list
+      .map(([id, i]) => row(id, i, !name || home(i) !== null, also(i, label), name ? need(i, name) : i.qty))
+      .join("");
     return `<section class="grp" data-recipe="${esc(name ?? "")}"><h3><span>${esc(label)} <i>${count}</i></span>${
       (name ? key(name) : null) === (current ? key(current) : null)
         ? `<span class="here">Adding here</span>`
@@ -607,8 +633,14 @@ async function addItem(name: string, qty: number, unit: Unit): Promise<boolean> 
   const hit = [...items.entries()].find(([, i]) => !i.bought && i.unit === unit && key(i.name) === key(name));
   if (hit) {
     const [id, it] = hit;
-    const before = { qty: it.qty, recipes: recs(it) };
-    const after = { qty: Math.min(MAX_QTY, it.qty + qty), recipes: current ? withRecipe(recs(it), current) : recs(it) };
+    const before = { qty: it.qty, recipes: recs(it), parts: it.parts ?? null };
+    const had = shares(it);
+    const after = {
+      qty: Math.min(MAX_QTY, it.qty + qty),
+      recipes: current ? withRecipe(recs(it), current) : recs(it),
+      // Soy sauce 2 for Adobo, then 3 for Sinigang: Adobo shows 2, Sinigang 3, Common 5 in all.
+      parts: had && current ? addShare(had, current, qty) : null,
+    };
     patchLocal(id, after);
     if (!(await send({ kind: "update", path: `items/${id}`, data: after }))) return false;
     const usedBy = after.recipes.length > 1 ? `, for ${after.recipes.join(", ")}` : "";
@@ -782,9 +814,14 @@ $("dupes").onclick = async (e) => {
   const [keep, ...rest] = list ?? [];
   if (!keep || !rest.length) return;
   const [keepId, kept] = keep;
+  const all = [keep, ...rest];
+  const split = all.every(([, i]) => shares(i))
+    ? all.reduce<Parts>((p, [, i]) => Object.entries(shares(i) ?? {}).reduce((q, [r, n]) => addShare(q, r, n), p), {})
+    : null;
   const after = {
-    qty: mergedQty([keep, ...rest]),
+    qty: mergedQty(all),
     recipes: rest.reduce((l, [, i]) => recs(i).reduce(withRecipe, l), recs(kept)),
+    parts: split,
   };
   patchLocal(keepId, after);
   for (const [id] of rest) baseItems.delete(id);
@@ -792,8 +829,9 @@ $("dupes").onclick = async (e) => {
   await send({ kind: "update", path: `items/${keepId}`, data: after });
   for (const [id] of rest) await send({ kind: "delete", path: `items/${id}` });
   toast(`${kept.name}: one item, ${amount({ qty: after.qty, unit: kept.unit })}`, async () => {
-    patchLocal(keepId, { qty: kept.qty, recipes: recs(kept) });
-    await send({ kind: "update", path: `items/${keepId}`, data: { qty: kept.qty, recipes: recs(kept) } });
+    const back = { qty: kept.qty, recipes: recs(kept), parts: kept.parts ?? null };
+    patchLocal(keepId, back);
+    await send({ kind: "update", path: `items/${keepId}`, data: back });
     for (const [id, i] of rest) await send({ kind: "set", path: `items/${id}`, data: { ...i } });
   });
 };

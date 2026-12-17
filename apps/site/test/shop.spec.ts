@@ -123,6 +123,15 @@ test.describe("the list's API", () => {
     expect(await find()).not.toHaveProperty("recipes");
     expect((await post("update", { recipes: ["x".repeat(60)] })).ok()).toBe(true);
     expect((await find()).recipes[0]).toHaveLength(40);
+    // A shared item's split is kept only while it matches its recipes and adds up to the total.
+    expect(
+      (await post("set", { ...item, qty: 3, recipes: ["Adobo", "Sinigang"], parts: { adobo: 1, Sinigang: 2 } })).ok(),
+    ).toBe(true);
+    expect((await find()).parts).toEqual({ Adobo: 1, Sinigang: 2 });
+    expect((await post("update", { qty: 4 })).ok()).toBe(true);
+    expect(await find()).not.toHaveProperty("parts");
+    expect((await post("update", { qty: 3, parts: { Adobo: 1, Sinigang: 2, Pancit: 1 } })).ok()).toBe(true);
+    expect(await find()).not.toHaveProperty("parts");
     // An item saved by the first release, with one `recipe`, reads as a list on its next change.
     expect((await post("set", { ...item, recipe: "Adobo" })).ok()).toBe(true);
     expect((await post("update", { bought: true })).ok()).toBe(true);
@@ -369,8 +378,11 @@ test.describe("the page", () => {
     // Common comes first, and each recipe shows the shared item too.
     await expect(page.locator("#todo .grp").first()).toHaveAttribute("data-recipe", "");
     const sinigang = page.locator('.grp[data-recipe="Sinigang"]');
-    for (const g of [common, adobo, sinigang])
-      await expect(g.locator("li[data-id]", { hasText: "Soy sauce" })).toContainText("4 bottles · Adobo, Sinigang");
+    // Common shows the total and the split; each recipe shows what it needs.
+    const soy = (g: typeof common) => g.locator("li[data-id]", { hasText: "Soy sauce" });
+    await expect(soy(common)).toContainText("4 bottles · Adobo 2, Sinigang 2");
+    await expect(soy(adobo)).toContainText("2 bottles · 4 bottles in all");
+    await expect(soy(sinigang)).toContainText("2 bottles · 4 bottles in all");
 
     // Units that cannot be added up stay two rows, each pointing at the other.
     await page.fill("#aName", "1 pack soy sauce");
@@ -417,14 +429,23 @@ test.describe("the page", () => {
     );
     await page.click("#dupes [data-merge]");
     await expect(page.locator("#dupes")).toBeEmpty();
-    await expect(common.locator("li", { hasText: "Calamansi" })).toContainText("3 kg · Dinawis, Dinakdakan");
-    await expect(page.locator('.grp[data-recipe="Dinawis"] li', { hasText: "Calamansi" })).toContainText("3 kg");
+    // Each recipe keeps what it asked for; Common shows the total.
+    await expect(common.locator("li", { hasText: "Calamansi" })).toContainText("3 kg · Dinawis 2, Dinakdakan 1");
+    const calIn = (r: string) => page.locator(`.grp[data-recipe="${r}"] li`, { hasText: "Calamansi" });
+    await expect(calIn("Dinawis")).toContainText("2 kg · 3 kg in all");
+    await expect(calIn("Dinakdakan")).toContainText("1 kg · 3 kg in all");
     // The page shows it at once; the server gets the update, then the delete.
     const calamansi = async () =>
       (await (await page.request.get("/shop/api/state")).json()).items
         .filter((i: { name: string }) => i.name === "Calamansi")
-        .map((i: { qty: number; recipes: string[] }) => ({ qty: i.qty, recipes: i.recipes }));
-    await expect.poll(calamansi).toEqual([{ qty: 3, recipes: ["Dinawis", "Dinakdakan"] }]);
+        .map((i: { qty: number; recipes: string[]; parts: unknown }) => ({
+          qty: i.qty,
+          recipes: i.recipes,
+          parts: i.parts,
+        }));
+    await expect
+      .poll(calamansi)
+      .toEqual([{ qty: 3, recipes: ["Dinawis", "Dinakdakan"], parts: { Dinawis: 2, Dinakdakan: 1 } }]);
 
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
     expect(errors).toEqual([]);
